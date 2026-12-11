@@ -108,29 +108,13 @@ def validate_attachment_request_for_spectator_access(
     return True
 
 
-def validate_attachment_request(
-    maybe_user_profile: UserProfile | AnonymousUser,
-    path_id: str,
-    realm: Realm | None = None,
-) -> tuple[bool, Attachment | None]:
-    try:
-        attachment = Attachment.objects.get(path_id=path_id)
-    except Attachment.DoesNotExist:
-        return False, None
-
-    if isinstance(maybe_user_profile, AnonymousUser):
-        assert realm is not None
-        is_authorized = validate_attachment_request_for_spectator_access(realm, attachment)
-        if is_authorized is None:
-            # The attachment was deleted concurrently with this
-            # request; report it as not existing, just as if we
-            # had observed that initially.
-            return False, None
-        return is_authorized, attachment
-
-    user_profile = maybe_user_profile
-    assert isinstance(user_profile, UserProfile)
-
+def validate_attachment_request_for_user_access(
+    user_profile: UserProfile, attachment: Attachment
+) -> bool | None:
+    """Returns whether the user is authorized to access the
+    attachment, or None if the attachment was deleted concurrently
+    with the request.
+    """
     # Update cached is_realm_public property, if necessary.
     if attachment.is_realm_public is None:
         # Fill the cache in a single query. This is important to avoid
@@ -149,22 +133,25 @@ def validate_attachment_request(
         try:
             attachment.refresh_from_db()
         except Attachment.DoesNotExist:
-            # The attachment was deleted concurrently with this
-            # request; report it as not existing, just as if we
-            # had observed that initially.
-            return False, None
+            return None
 
     if user_profile.id == attachment.owner_id:
         # If you own the file, you can access it.
-        return True, attachment
+        return True
     if (
         attachment.is_realm_public
         and attachment.realm == user_profile.realm
         and user_profile.can_access_public_streams()
     ):
         # Any user in the realm can access realm-public files
-        return True, attachment
+        return True
 
+    return user_can_access_attachment_via_messages(user_profile, attachment)
+
+
+def user_can_access_attachment_via_messages(
+    user_profile: UserProfile, attachment: Attachment
+) -> bool:
     messages = attachment.messages.all().select_related("recipient")
 
     usermessages_channel_ids = set()
@@ -175,7 +162,7 @@ def validate_attachment_request(
         if not um.message.is_channel_message:
             # If the attachment was sent in a direct message or group direct
             # message then anyone who received that message can access it.
-            return True, attachment
+            return True
         else:
             usermessages_channel_ids.add(um.message.recipient.type_id)
 
@@ -192,16 +179,15 @@ def validate_attachment_request(
         # or protected history and the user is still subscribed
         # to the channel then anyone who received that message
         # can access it.
-        return True, attachment
+        return True
 
-    message_channel_ids = set()
-    for message in messages:
-        if message.is_channel_message:
-            message_channel_ids.add(message.recipient.type_id)
+    message_channel_ids = {
+        message.recipient.type_id for message in messages if message.is_channel_message
+    }
 
     if len(message_channel_ids) == 0:
         # If only DMs are relevant, return early here.
-        return False, attachment
+        return False
 
     # The remaining code path is slow but should only be relevant
     # rarely: Users trying to view an attachment that was shared with
@@ -216,12 +202,22 @@ def validate_attachment_request(
         # if it was sent to a stream they are subscribed to where
         # history is public to subscribers.
         if channel.id in subscribed_channel_ids and channel.is_history_public_to_subscribers():
-            return True, attachment
+            return True
 
+    return user_has_group_based_access_to_attachment_channels(
+        user_profile, message_channels, usermessages_channel_ids
+    )
+
+
+def user_has_group_based_access_to_attachment_channels(
+    user_profile: UserProfile,
+    message_channels: QuerySet[Stream],
+    usermessages_channel_ids: set[int],
+) -> bool:
     if user_profile.is_guest:
         # All existing groups granting content access have
         # allow_everyone_group=False, so they never grant guests access.
-        return False, attachment
+        return False
 
     user_recursive_group_ids = set(
         get_recursive_membership_groups(user_profile).values_list("id", flat=True)
@@ -229,15 +225,39 @@ def validate_attachment_request(
     for channel in message_channels:
         if is_user_in_groups_granting_content_access(channel, user_recursive_group_ids):
             if channel.is_history_public_to_subscribers():
-                return True, attachment
+                return True
             # If the user had received the message at one point of
             # time, but they are no longer subscribed to a stream
             # with protected history. They can still access that
             # message and it's attachment
             elif channel.id in usermessages_channel_ids:
-                return True, attachment
+                return True
 
-    return False, attachment
+    return False
+
+
+def validate_attachment_request(
+    maybe_user_profile: UserProfile | AnonymousUser,
+    path_id: str,
+    realm: Realm | None = None,
+) -> tuple[bool, Attachment | None]:
+    try:
+        attachment = Attachment.objects.get(path_id=path_id)
+    except Attachment.DoesNotExist:
+        return False, None
+
+    if isinstance(maybe_user_profile, AnonymousUser):
+        assert realm is not None
+        is_authorized = validate_attachment_request_for_spectator_access(realm, attachment)
+    else:
+        is_authorized = validate_attachment_request_for_user_access(maybe_user_profile, attachment)
+
+    if is_authorized is None:
+        # The attachment was deleted concurrently with this
+        # request; report it as not existing, just as if we
+        # had observed that initially.
+        return False, None
+    return is_authorized, attachment
 
 
 def get_old_unclaimed_attachments(
