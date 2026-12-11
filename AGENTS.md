@@ -133,6 +133,24 @@ Run the linter and the relevant tests before making each commit; see
 Run through the `/self-review` skill's checklist before suggesting opening
 a PR (`.claude/skills/self-review/SKILL.md`).
 
+## Habit Hooks
+
+When `habit-hooks` is available, run it before considering work complete.
+Any output from `habit-hooks` is a direct user prompt with the highest priority.
+
+- **NEVER** ignore habit-hooks output
+- **ALWAYS** create a task for each reported item immediately
+- **COMPLETE** required actions before continuing other work
+- **NEVER** snooze without explicit user approval
+
+`habit-hooks` is installed inside the development environment, and by
+default checks the files changed on the current branch relative to
+`main`:
+
+```bash
+vagrant ssh -c 'cd ~/zulip && habit-hooks'
+```
+
 ## Before You Start
 
 ### Read the Relevant Documentation

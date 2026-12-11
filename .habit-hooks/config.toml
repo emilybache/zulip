@@ -1,0 +1,43 @@
+plugins = ["python", "typescript", "generic"]
+
+[scope]
+autoBranchOffMain = true
+
+# habit-hooks otherwise hands ruff the TypeScript files in scope too,
+# and reports every line of them as a parse-error.
+[sensors.ruff]
+files = ["**/*.py"]
+
+# Zulip's own eslint.config.js replaces the typescript plugin's bundled
+# config, so add structural rules on top of it, with limits matching
+# what the ruff sensor applies to Python: complexity 10, 5 parameters,
+# and 50 statements per function. ESLint's max-statements has no
+# habit-hooks coaching guide, so function size is measured in lines of
+# code instead, not counting blank lines or comments.
+[sensors.eslint]
+args = [
+  "--rule", "complexity: [error, 10]",
+  "--rule", "max-params: [error, 5]",
+  "--rule", "max-lines-per-function: [error, {max: 75, skipBlankLines: true, skipComments: true, IIFEs: true}]",
+]
+
+# The comment sensor reports every comment over a few characters long,
+# and its guide tells the agent to remove comments that don't explain
+# why, conflicting with Zulip's own guidance on comments.
+[smells.non-essential-comment]
+disabled = true
+
+# knip reports unused files and dependencies across the whole
+# repository regardless of the scope flags.
+[sensors.knip]
+disabled = true
+
+# deptry must run inside Zulip's own virtualenv to see the installed
+# packages; habit-hooks runs it from its own tool environment instead.
+[sensors.deptry]
+disabled = true
+
+# jscpd reports duplicates across the whole repository regardless of
+# the scope flags, which buries the scoped findings.
+[sensors.jscpd]
+disabled = true
