@@ -27,3 +27,44 @@ habit-hooks findings in the changed files (the targeted one in bold):
 
 > Design: the old function is now a dispatcher that calls two helpers with the same shape (spectator vs logged-in user, both returning bool | None). This removes the duplicated handling of an attachment deleted while the request was running. The other helpers follow the real tiers of the check (owner/realm-public -> access via messages/subscriptions -> group-based access) and have clear, greppable names. They are not _part1/_part2 splits. Behavior: the checks, their order and the early returns are unchanged, and the return values are the same ((False, None) when the attachment is missing or was deleted). The query count is unchanged: the message_channels QuerySet is fully loaded and cached by the earlier loop, so passing it to the group helper doesn't fetch it again. The dropped isinstance assert is covered by the union type and the else branch. The set comprehension gives the same result. Commit message follows Zulip style and explains why. Nits: the loop-to-set-comprehension rewrite is a small separate change the message doesn't mention, and the group helper's QuerySet parameter relies on its caller having already loaded it.
 
+## 002: stripe: Split configure_fixed_price_plan by the plan it configures.
+
+- **When:** 2026-12-11 17:33 · run `2026-12-11_1730`, attempt 001 · session `5274d3c6-da63-4f74-b40c-ec95455682a7`
+- **Finding:** `high-complexity` at `corporate/lib/stripe.py:1611`: `def configure_fixed_price_plan(self, fixed_price: int, sent_invoice_id: str | None) -> str:`
+- **Prompt:** [002-stripe-configure_fixed_price_plan.md](prompts/002-stripe-configure_fixed_price_plan.md)
+- **Tests re-run by the loop:** `corporate.tests.test_billing_lib`, `corporate.tests.test_support_views`, `corporate.tests.test_stripe_remote_realm`, `corporate.tests.test_stripe_remote_server` (119 backend tests passed)
+- **Reviewer:** improvement
+
+habit-hooks findings in the changed files (the targeted one in bold):
+
+| File | Before | After |
+|---|---|---|
+| `corporate/lib/stripe.py` | high-complexity (**1611**, 1996, 2476, 2724, 2938, 3192, 3551, 3898, 4393, 4779, 5225, 6117), oversized-file, oversized-function (1996, 2476, 2724, 2938, 3192, 3551, 3898), swallowed-exception (1668, 1695, 1730), too-many-parameters (880, 1019, 1888, 1996, 5744) | high-complexity (2027, 2507, 2755, 2969, 3223, 3582, 3929, 4424, 4810, 5256, 6148), oversized-file, oversized-function (2027, 2507, 2755, 2969, 3223, 3582, 3929), swallowed-exception (1686, 1711, 1761), too-many-parameters (880, 1019, 1919, 2027, 5775) |
+
+**Agent's explanation:**
+
+> Split configure_fixed_price_plan into a short dispatcher plus schedule_fixed_price_plan_after_current_plan, configure_fixed_price_plan_offer, and get_stripe_customer_id_for_sent_invoice, so each of its two independent paths (renewal after a billable plan vs. plan offer with optional invoice verification) is a named method; code moved without changing checks, messages, or transactions.
+
+**Reviewer's explanation:**
+
+> The commit passes all four questions. Its weak spots are small style points, not problems.
+>
+> **Design:** The old function mixed two separate flows in one body: scheduling a fixed-price renewal on top of a current billable plan, and configuring a plan offer that may come with a sent invoice. The new `configure_fixed_price_plan` makes that choice in a few lines and hands off to two well-named methods, `schedule_fixed_price_plan_after_current_plan` and `configure_fixed_price_plan_offer`. The Stripe invoice check is now in `get_stripe_customer_id_for_sent_invoice`, and the name says what it returns. These are real named concepts, not `_part1`/`_part2` helpers, and no conditions were merged or squeezed into ternaries. Each transaction block now sits in a smaller function, so it's easier to change without breaking the other flow. Minor points:
+> - `required_plan_tier` is passed separately from `customer`, which keeps mypy's not-`None` narrowing.
+> - `name_from_tier` is now called in both helpers instead of once.
+> - The invoice helper sits between the two flows rather than next to the offer method that uses it.
+> - The TODO about the 'pay by invoice' flow stayed in the dispatcher, just above the offer call, where it still reads correctly.
+>
+> **Behavior:** It's a pure refactoring.
+> - The checks, error messages, `transaction.atomic(durable=True)` blocks, IntegrityError/Exception handling and early returns are all the same.
+> - The invoice helper's `raise` statements are still inside the same `try`/`except Exception`, so errors are wrapped in `SupportRequestError` exactly as before.
+> - It now returns `str(invoice_customer_id)`, so `link_stripe_customer_id` gets the same value it got before.
+> - `.strip()` still runs before the Stripe lookup and before `sent_invoice_id` is stored.
+> - `invoice_customer_id` is still only used under `sent_invoice_id is not None`, as in the original.
+> - The one change in order: `CustomerPlan.name_from_tier` (a dict lookup that could raise `KeyError`) now runs after `get_current_plan_by_customer` instead of before. That query only reads, so nothing observable changes and the query count is the same.
+> - The callers (the support dispatcher at line 3959 and the tests in `test_billing_lib`/`test_support_views`) are unaffected.
+>
+> **Commit discipline:** It's one coherent change: an extract-method split in one file. The message has the right `stripe:` prefix and a summary under the length limit. The body explains why (the top-level function now reads as the choice between two flows) and states that behavior is preserved.
+>
+> **Style:** The method names are clear and easy to grep, the type annotations are complete, and existing comments moved with their code unchanged. No comments describe the change, and the `# nocoverage` markers were kept.
+
