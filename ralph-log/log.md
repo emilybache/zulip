@@ -392,3 +392,42 @@ habit-hooks findings in the changed files (the targeted one in bold):
 > - `!user_id` still relies on truthiness to exclude 0/NaN, carried over from the old code.
 > - `user_is_bot` is computed before the inaccessible-user branch that doesn't use it, as it was before.
 
+## 012: retry_backoff: Extract helpers for the backoff scale and rate limit.
+
+- **When:** 2026-12-13 10:37 · run `2026-12-13_0937`, attempt 019 · session `05dad399-03d4-47d5-a1e0-3255f49a8b47`
+- **Finding:** `high-complexity` at `web/src/retry_backoff.ts:8`: `): number => {`
+- **Prompt:** [012-retry_backoff-retry_backoff.md](prompts/012-retry_backoff-retry_backoff.md)
+- **Tests re-run by the loop:** `web/tests/util.test.cjs`, `web/tests/reactions.test.cjs`, `web/tests/people.test.cjs` (3 node test files passed)
+- **Reviewer:** improvement
+
+habit-hooks findings in the changed files (the targeted one in bold):
+
+| File | Before | After |
+|---|---|---|
+| `web/src/retry_backoff.ts` | high-complexity (**8**) | none |
+
+**Agent's explanation:**
+
+> Split get_retry_backoff_seconds into get_exponential_backoff_scale (picks the backoff curve) and get_rate_limit_delay_secs (parses a 429 retry-after with early returns), and hoisted the constant zod schema to module scope; the main function now just combines the two delays.
+
+**Reviewer's explanation:**
+
+> **Verdict: improvement.** The commit passes all four checks.
+>
+> **Design.** The function used to do two separate jobs, and each now has its own helper:
+> - `get_exponential_backoff_scale` chooses the backoff curve. Its early returns read more cleanly than the old `let`/if-else chain, and each curve's explanatory comment stayed with its branch.
+> - `get_rate_limit_delay_secs` reads the server's 429 rate-limit response.
+>
+> The names are specific and easy to grep, and match the existing variable names `backoff_scale` and `rate_limit_delay_secs`. Moving the constant zod schema to module scope also means it is no longer rebuilt on every call. The main function is now three lines that match its comment ("the maximum of the retry-after header and an exponential backoff"). These are not mechanical `_part1`/`_part2` splits and add no pointless indirection.
+>
+> **Behavior.** I found no change in behavior:
+> - **Random-number order:** `Math.random()` is still called for the backoff jitter first. The rate-limit helper runs after that, as an argument to `Math.max`, so the rate-limit jitter call comes second, as before.
+> - **Skipping the parse:** the schema parse now runs only for 429 responses. `safeParse` has no side effects and does not throw, so the result is the same.
+> - **The dropped `parsed?.data` check:** it was redundant, because a successful parse always has data. Optional chaining on `parsed` was never needed either.
+> - **Return values:** non-429 responses, a missing `xhr`, and failed parses still give a rate-limit delay of 0, and the defaults for `faster_backoff`/`slower_backoff` are unchanged.
+> - **Test hook:** `rewire_get_retry_backoff_seconds` still works, because the exported `let` binding is unchanged.
+>
+> **Commit discipline.** It is one coherent change confined to one file. The message has the right `retry_backoff:` prefix and an imperative summary ending in a period. The body explains why (the function mixed two concerns) and justifies the claim that behavior is unchanged.
+>
+> **Style.** Types are explicit and comment density matches the old code, with existing comments moved rather than rewritten. No new comment narrates the change. I saw nothing that conflicts with AGENTS.md or the frontend rules.
+
