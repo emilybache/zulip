@@ -207,3 +207,45 @@ habit-hooks findings in the changed files (the targeted one in bold):
 >
 > Commit discipline and style: It is one coherent commit, and the message follows Zulip's `markdown: ...` format. It explains why (the handler mixed parsing with rendering) and notes the subtle fallback behavior. A small nit: the message doesn't mention the switch from the `||` chain to the Set. That change is trivial and related enough that it doesn't need its own commit. The comments were kept and tidied, with no "what changed" narration. Types are explicit (`number | undefined`). I found nothing that a Zulip maintainer would push back on.
 
+## 007: message_helper: Extract processing new channel and direct messages.
+
+- **When:** 2026-12-13 10:07 · run `2026-12-13_0937`, attempt 011 · session `2b87b5de-1b79-44f5-8acd-081067444125`
+- **Finding:** `high-complexity` at `web/src/message_helper.ts:63`: `export function process_new_message(opts: NewMessage): ProcessedMessage {`
+- **Prompt:** [007-message_helper-process_new_message.md](prompts/007-message_helper-process_new_message.md)
+- **Tests re-run by the loop:** `web/tests/message_store.test.cjs`, `web/tests/message_events.test.cjs`, `web/tests/example2.test.cjs`, `web/tests/echo.test.cjs` (4 node test files passed)
+- **Reviewer:** improvement
+
+habit-hooks findings in the changed files (the targeted one in bold):
+
+| File | Before | After |
+|---|---|---|
+| `web/src/message_helper.ts` | high-complexity (**63**), oversized-file, oversized-function (63) | oversized-file |
+
+**Agent's explanation:**
+
+> Extracted the channel-message and direct-message branches of process_new_message into process_new_stream_message and process_new_private_message, so the main function reads as cache check, shared setup, dispatch, and shared post-processing. The code is otherwise moved unchanged; lint/tsc and node tests pass, and the high-complexity finding is gone with no new findings.
+
+**Reviewer's explanation:**
+
+> I'm rating this commit an improvement: it passes all four questions, with a few small nits.
+>
+> **Design:** `process_new_message` now reads in four steps: check the cache, do the shared setup (sender, reactions, `clean_reactions`), hand off by recipient type, then do the shared post-processing (`alert_words`, cache update, submessages). The two extracted helpers each hold one coherent body of work: all the topic, stream_topic_history and recent_senders handling for channel messages, and all the pm_conversations and recipient-user-ID handling for direct messages. Their names match the existing `recent_senders.process_stream_message` / `process_private_message`. This is a real split by meaning, not a `_part1`/`_part2` cut. The two-way ternary that picks a helper is a natural way to dispatch, not a trick to get under a limit.
+>
+> Nits:
+> - The helpers take the whole union type `MessageWithBooleansData` and then call `assert(message.type === ...)` to narrow it, rather than taking a narrowed type.
+> - The `ReturnType<...>` alias with a `Data` suffix is a little awkward.
+> - Each helper still contains duplicated server and local branches. That was moved, not added.
+>
+> **Behavior:** It's a pure refactoring.
+> - `message.type` is typed as only `"stream" | "private"` in `message_store.ts`, so the new `assert(type === "private")` in the direct-message branch always passes.
+> - The channel helper's change from "assign a variable" to "return early" keeps `message_user_ids.add_user_id` running before the return. Only the order of the variable assignment and that side effect is swapped, and nothing observable depends on it.
+> - The direct-message post-processing (`pm_conversations`, `recent_senders`, adding recipient user IDs) stays in the same order, after the message is built.
+> - The cache-hit early return and the shared tail are untouched.
+> - There are no changes to exception behavior or defaults.
+>
+> **Commit discipline:** It's one minimal, coherent extraction. The message follows Zulip's `subsystem: Summary.` format, explains why, and calls out the one non-verbatim change (the early return). One small inconsistency: the summary line says "channel and direct messages" while the new functions are named stream/private. That matches older code in the area, so it's acceptable.
+>
+> **Style:** It uses `const`/`let`, is fully typed, and copies the existing comments verbatim with no new narrating comments. It also has the required co-author trailer.
+>
+> I only read the code; I didn't rerun lint or the node tests myself.
+

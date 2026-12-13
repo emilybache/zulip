@@ -5,7 +5,7 @@ import * as alert_words from "./alert_words.ts";
 import type {RawLocalMessage} from "./echo.ts";
 import {electron_bridge} from "./electron_bridge.ts";
 import * as message_store from "./message_store.ts";
-import type {Message, RawMessage} from "./message_store.ts";
+import type {Message, MessageCleanReaction, RawMessage} from "./message_store.ts";
 import * as message_user_ids from "./message_user_ids.ts";
 import * as people from "./people.ts";
 import * as pm_conversations from "./pm_conversations.ts";
@@ -34,6 +34,10 @@ export type LocalMessage = Message & {
     draft_id: string;
 };
 
+type MessageWithBooleansData = ReturnType<
+    typeof message_store.convert_raw_message_to_message_with_booleans
+>;
+
 export type ProcessedMessage =
     | {
           type: "server_message";
@@ -58,6 +62,152 @@ export function process_new_local_message(raw_message: RawLocalMessage): LocalMe
     });
     assert(data.type === "local_message");
     return data.message;
+}
+
+function process_new_stream_message(
+    message_with_booleans: MessageWithBooleansData,
+    sent_by_me: boolean,
+    clean_reactions: Map<string, MessageCleanReaction>,
+): ProcessedMessage {
+    assert(message_with_booleans.message.type === "stream");
+    let topic;
+    if (message_with_booleans.type === "local_message") {
+        topic = message_with_booleans.message.topic;
+    } else {
+        topic = message_with_booleans.message.topic ?? message_with_booleans.message.subject;
+    }
+    assert(topic !== undefined);
+
+    // We add fully delivered messages to stream_topic_history,
+    // being careful to not include locally echoed messages, which
+    // don't have permanent IDs and don't belong in that structure.
+    if (message_with_booleans.type === "server_message") {
+        stream_topic_history.add_message({
+            stream_id: message_with_booleans.message.stream_id,
+            topic_name: topic,
+            message_id: message_with_booleans.message.id,
+        });
+    }
+
+    recent_senders.process_stream_message({
+        stream_id: message_with_booleans.message.stream_id,
+        topic,
+        sender_id: message_with_booleans.message.sender_id,
+        id: message_with_booleans.message.id,
+    });
+
+    if (message_with_booleans.type === "server_message") {
+        const {reactions, subject, ...rest} = message_with_booleans.message;
+        const message: Message = {
+            ...rest,
+            sent_by_me,
+            is_private: false,
+            is_stream: true,
+            reply_to: message_with_booleans.message.sender_email,
+            topic,
+            stream: stream_data.get_stream_name_from_id(message_with_booleans.message.stream_id),
+            clean_reactions,
+            display_reply_to: undefined,
+        };
+        message_user_ids.add_user_id(message.sender_id);
+        return {type: "server_message", message};
+    }
+
+    const {reactions, ...rest} = message_with_booleans.message;
+    // Ideally display_recipient would be not optional in LocalMessage
+    // or MessageWithBooleans, ideally by refactoring the use of
+    // `build_display_recipient`, but that's complicated to type right now.
+    // When we have a new format for `display_recipient` in message objects in
+    // the API itself, we'll naturally clean this up.
+    assert(rest.display_recipient !== undefined);
+    const local_message: LocalMessage = {
+        ...rest,
+        sent_by_me,
+        is_private: false,
+        is_stream: true,
+        reply_to: message_with_booleans.message.sender_email,
+        topic,
+        stream: stream_data.get_stream_name_from_id(message_with_booleans.message.stream_id),
+        clean_reactions,
+        display_reply_to: undefined,
+        display_recipient: rest.display_recipient,
+        client: electron_bridge === undefined ? "website" : "ZulipElectron",
+        submessages: [],
+    };
+    message_user_ids.add_user_id(local_message.sender_id);
+    return {type: "local_message", message: local_message};
+}
+
+function process_new_private_message(
+    message_with_booleans: MessageWithBooleansData,
+    sent_by_me: boolean,
+    clean_reactions: Map<string, MessageCleanReaction>,
+): ProcessedMessage {
+    assert(message_with_booleans.message.type === "private");
+    const pm_with_user_ids = people.pm_with_user_ids(message_with_booleans.message);
+    assert(pm_with_user_ids !== undefined);
+    const pm_with_url = people.pm_with_url(message_with_booleans.message);
+    assert(pm_with_url !== undefined);
+    const to_user_ids = people.pm_reply_user_string(message_with_booleans.message);
+    assert(to_user_ids !== undefined);
+    let processed_message: ProcessedMessage;
+    if (message_with_booleans.type === "server_message") {
+        const message: Message = {
+            ..._.omit(message_with_booleans.message, "reactions"),
+            sent_by_me,
+            is_private: true,
+            is_stream: false,
+            reply_to: util.normalize_recipients(
+                message_store.get_pm_emails(message_with_booleans.message),
+            ),
+            display_reply_to: message_store.get_pm_full_names(pm_with_user_ids),
+            pm_with_url,
+            to_user_ids,
+            clean_reactions,
+        };
+        processed_message = {type: "server_message", message};
+    } else {
+        const {reactions, topic_links, ...rest} = message_with_booleans.message;
+        // Ideally display_recipient would be not optional in LocalMessage
+        // or MessageWithBooleans, ideally by refactoring the use of
+        // `build_display_recipient`, but that's complicated to type right now.
+        // When we have a new format for `display_recipient` in message objects in
+        // the API itself, we'll naturally clean this up.
+        assert(rest.display_recipient !== undefined);
+        const local_message: LocalMessage = {
+            ...rest,
+            sent_by_me,
+            is_private: true,
+            is_stream: false,
+            reply_to: util.normalize_recipients(
+                message_store.get_pm_emails(message_with_booleans.message),
+            ),
+            display_reply_to: message_store.get_pm_full_names(pm_with_user_ids),
+            pm_with_url,
+            to_user_ids,
+            clean_reactions,
+            display_recipient: rest.display_recipient,
+            submessages: [],
+            client: electron_bridge === undefined ? "website" : "ZulipElectron",
+        };
+        processed_message = {type: "local_message", message: local_message};
+    }
+
+    const message = processed_message.message;
+
+    pm_conversations.process_message(message, processed_message.type === "server_message");
+    recent_senders.process_private_message({
+        to_user_ids,
+        sender_id: message.sender_id,
+        id: message.id,
+    });
+    if (people.is_my_user_id(message.sender_id)) {
+        assert(typeof message.display_recipient !== "string");
+        for (const recip of message.display_recipient) {
+            message_user_ids.add_user_id(recip.id);
+        }
+    }
+    return processed_message;
 }
 
 export function process_new_message(opts: NewMessage): ProcessedMessage {
@@ -102,142 +252,10 @@ export function process_new_message(opts: NewMessage): ProcessedMessage {
     // properly.
     const clean_reactions = reactions.generate_clean_reactions(opts.raw_message);
 
-    let processed_message: ProcessedMessage;
-    if (message_with_booleans.message.type === "stream") {
-        let topic;
-        if (message_with_booleans.type === "local_message") {
-            topic = message_with_booleans.message.topic;
-        } else {
-            topic = message_with_booleans.message.topic ?? message_with_booleans.message.subject;
-        }
-        assert(topic !== undefined);
-
-        // We add fully delivered messages to stream_topic_history,
-        // being careful to not include locally echoed messages, which
-        // don't have permanent IDs and don't belong in that structure.
-        if (message_with_booleans.type === "server_message") {
-            stream_topic_history.add_message({
-                stream_id: message_with_booleans.message.stream_id,
-                topic_name: topic,
-                message_id: message_with_booleans.message.id,
-            });
-        }
-
-        recent_senders.process_stream_message({
-            stream_id: message_with_booleans.message.stream_id,
-            topic,
-            sender_id: message_with_booleans.message.sender_id,
-            id: message_with_booleans.message.id,
-        });
-
-        if (message_with_booleans.type === "server_message") {
-            const {reactions, subject, ...rest} = message_with_booleans.message;
-            const message: Message = {
-                ...rest,
-                sent_by_me,
-                is_private: false,
-                is_stream: true,
-                reply_to: message_with_booleans.message.sender_email,
-                topic,
-                stream: stream_data.get_stream_name_from_id(
-                    message_with_booleans.message.stream_id,
-                ),
-                clean_reactions,
-                display_reply_to: undefined,
-            };
-            processed_message = {type: "server_message", message};
-            message_user_ids.add_user_id(message.sender_id);
-        } else {
-            const {reactions, ...rest} = message_with_booleans.message;
-            // Ideally display_recipient would be not optional in LocalMessage
-            // or MessageWithBooleans, ideally by refactoring the use of
-            // `build_display_recipient`, but that's complicated to type right now.
-            // When we have a new format for `display_recipient` in message objects in
-            // the API itself, we'll naturally clean this up.
-            assert(rest.display_recipient !== undefined);
-            const local_message: LocalMessage = {
-                ...rest,
-                sent_by_me,
-                is_private: false,
-                is_stream: true,
-                reply_to: message_with_booleans.message.sender_email,
-                topic,
-                stream: stream_data.get_stream_name_from_id(
-                    message_with_booleans.message.stream_id,
-                ),
-                clean_reactions,
-                display_reply_to: undefined,
-                display_recipient: rest.display_recipient,
-                client: electron_bridge === undefined ? "website" : "ZulipElectron",
-                submessages: [],
-            };
-            message_user_ids.add_user_id(local_message.sender_id);
-            processed_message = {type: "local_message", message: local_message};
-        }
-    } else {
-        const pm_with_user_ids = people.pm_with_user_ids(message_with_booleans.message);
-        assert(pm_with_user_ids !== undefined);
-        const pm_with_url = people.pm_with_url(message_with_booleans.message);
-        assert(pm_with_url !== undefined);
-        const to_user_ids = people.pm_reply_user_string(message_with_booleans.message);
-        assert(to_user_ids !== undefined);
-        if (message_with_booleans.type === "server_message") {
-            const message: Message = {
-                ..._.omit(message_with_booleans.message, "reactions"),
-                sent_by_me,
-                is_private: true,
-                is_stream: false,
-                reply_to: util.normalize_recipients(
-                    message_store.get_pm_emails(message_with_booleans.message),
-                ),
-                display_reply_to: message_store.get_pm_full_names(pm_with_user_ids),
-                pm_with_url,
-                to_user_ids,
-                clean_reactions,
-            };
-            processed_message = {type: "server_message", message};
-        } else {
-            const {reactions, topic_links, ...rest} = message_with_booleans.message;
-            // Ideally display_recipient would be not optional in LocalMessage
-            // or MessageWithBooleans, ideally by refactoring the use of
-            // `build_display_recipient`, but that's complicated to type right now.
-            // When we have a new format for `display_recipient` in message objects in
-            // the API itself, we'll naturally clean this up.
-            assert(rest.display_recipient !== undefined);
-            const local_message: LocalMessage = {
-                ...rest,
-                sent_by_me,
-                is_private: true,
-                is_stream: false,
-                reply_to: util.normalize_recipients(
-                    message_store.get_pm_emails(message_with_booleans.message),
-                ),
-                display_reply_to: message_store.get_pm_full_names(pm_with_user_ids),
-                pm_with_url,
-                to_user_ids,
-                clean_reactions,
-                display_recipient: rest.display_recipient,
-                submessages: [],
-                client: electron_bridge === undefined ? "website" : "ZulipElectron",
-            };
-            processed_message = {type: "local_message", message: local_message};
-        }
-
-        const message = processed_message.message;
-
-        pm_conversations.process_message(message, processed_message.type === "server_message");
-        recent_senders.process_private_message({
-            to_user_ids,
-            sender_id: message.sender_id,
-            id: message.id,
-        });
-        if (people.is_my_user_id(message.sender_id)) {
-            assert(typeof message.display_recipient !== "string");
-            for (const recip of message.display_recipient) {
-                message_user_ids.add_user_id(recip.id);
-            }
-        }
-    }
+    const processed_message =
+        message_with_booleans.message.type === "stream"
+            ? process_new_stream_message(message_with_booleans, sent_by_me, clean_reactions)
+            : process_new_private_message(message_with_booleans, sent_by_me, clean_reactions);
 
     alert_words.process_message(processed_message.message);
     message_store.update_message_cache(processed_message);
