@@ -155,6 +155,49 @@ export function translate_emoticons_to_names({
     return translated;
 }
 
+const stream_wildcard_mentions = new Set(["all", "everyone", "stream", "channel"]);
+
+function get_mentioned_user_id(
+    mention: string,
+    helper_config: MarkdownHelpers,
+): number | undefined {
+    const id_regex = /^(.+)?\|(\d+)$/; // For @**user|id** and @**|id** syntax
+    const match = id_regex.exec(mention);
+
+    if (match) {
+        /*
+            If we have two users named Alice, we want
+            users to provide mentions like this:
+
+                alice|42
+                alice|99
+
+            The autocomplete feature will help users
+            send correct mentions for duplicate names,
+            but we also have to consider the possibility
+            that the user will hand-type something
+            incorrectly, in which case we'll fall
+            through to the other code (which may be a
+            misfeature).
+        */
+        const full_name = match[1];
+        const user_id = Number.parseInt(match[2]!, 10);
+
+        if (full_name === undefined) {
+            // For @**|id** syntax; silently ignore invalid user id.
+            if (helper_config.is_valid_user_id(user_id)) {
+                return user_id;
+            }
+        } else if (helper_config.is_valid_full_name_and_user_id(full_name, user_id)) {
+            // For @**user|id** syntax
+            return user_id;
+        }
+    }
+
+    // Handle normal syntax
+    return helper_config.get_user_id_from_name(mention);
+}
+
 function parse_with_options(
     raw_content: string,
     helper_config: MarkdownHelpers,
@@ -177,12 +220,7 @@ function parse_with_options(
     const marked_options = {
         ...options,
         userMentionHandler(mention: string, silently: boolean): string | undefined {
-            if (
-                mention === "all" ||
-                mention === "everyone" ||
-                mention === "stream" ||
-                mention === "channel"
-            ) {
+            if (stream_wildcard_mentions.has(mention)) {
                 let classes;
                 let display_text;
                 if (silently) {
@@ -213,50 +251,7 @@ function parse_with_options(
                 return `<span class="${classes}">${_.escape(display_text)}</span>`;
             }
 
-            let user_id;
-
-            const id_regex = /^(.+)?\|(\d+)$/; // For @**user|id** and @**|id** syntax
-            const match = id_regex.exec(mention);
-
-            if (match) {
-                /*
-                    If we have two users named Alice, we want
-                    users to provide mentions like this:
-
-                        alice|42
-                        alice|99
-
-                    The autocomplete feature will help users
-                    send correct mentions for duplicate names,
-                    but we also have to consider the possibility
-                    that the user will hand-type something
-                    incorrectly, in which case we'll fall
-                    through to the other code (which may be a
-                    misfeature).
-                */
-                const full_name = match[1];
-                user_id = Number.parseInt(match[2]!, 10);
-
-                if (full_name === undefined) {
-                    // For @**|id** syntax
-                    if (!helper_config.is_valid_user_id(user_id)) {
-                        // silently ignore invalid user id.
-                        user_id = undefined;
-                    }
-                } else {
-                    // For @**user|id** syntax
-                    if (!helper_config.is_valid_full_name_and_user_id(full_name, user_id)) {
-                        user_id = undefined;
-                    }
-                }
-            }
-
-            if (user_id === undefined) {
-                // Handle normal syntax
-                const full_name = mention;
-                user_id = helper_config.get_user_id_from_name(full_name);
-            }
-
+            const user_id = get_mentioned_user_id(mention, helper_config);
             if (user_id === undefined) {
                 // This is nothing to be concerned about--the users
                 // are allowed to hand-type mentions and they may

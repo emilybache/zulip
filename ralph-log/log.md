@@ -181,3 +181,29 @@ habit-hooks findings in the changed files (the targeted one in bold):
 >
 > **Style: passes.** Names are snake_case and greppable, the code is fully typed, and it uses `const`. Each comment sits on its own line and none of them describes the change being made.
 
+## 006: markdown: Extract resolving a user mention to a user ID.
+
+- **When:** 2026-12-13 10:02 · run `2026-12-13_0937`, attempt 010 · session `336f03e6-ca7c-4c83-b0ca-48b03afe6c52`
+- **Finding:** `high-complexity` at `web/src/markdown.ts:179`: `userMentionHandler(mention: string, silently: boolean): string | undefined {`
+- **Prompt:** [006-markdown-userMentionHandler.md](prompts/006-markdown-userMentionHandler.md)
+- **Tests re-run by the loop:** `web/tests/markdown.test.cjs`, `web/tests/markdown_parse.test.cjs`, `web/tests/echo.test.cjs` (3 node test files passed)
+- **Reviewer:** improvement
+
+habit-hooks findings in the changed files (the targeted one in bold):
+
+| File | Before | After |
+|---|---|---|
+| `web/src/markdown.ts` | high-complexity (**179**), oversized-file, oversized-function (158, 708) | oversized-file, oversized-function (201, 703) |
+
+**Agent's explanation:**
+
+> Moved the code that turns a mention's text (name|id, |id or plain name) into a user ID into its own get_mentioned_user_id function. The four channel-wildcard string checks became a named Set, so userMentionHandler now just renders each kind of mention.
+
+**Reviewer's explanation:**
+
+> Design: This is a real improvement. `get_mentioned_user_id(mention, helper_config)` has a clear name and does one job: it turns the mention text (`name|id`, `|id`, or a plain name) into a user ID or `undefined`. The old code reassigned a mutable `let user_id` several times. The new code uses early returns and a single fallback instead, which is easier to follow. `userMentionHandler` now only decides how to render each kind of mention. The long comment about duplicate names moved along with the logic it describes. The new `stream_wildcard_mentions` Set matches the name of the existing Python constant `stream_wildcards` in `zerver/lib/mention.py`, and it reads better than four `===` checks joined with `||`.
+>
+> Behavior: The refactoring is pure. Before: if the regex matched and the id (or name+id) was valid, it used that ID. Otherwise it set `user_id` to undefined and fell back to `get_user_id_from_name(mention)`. After: it returns the ID on the same valid cases and otherwise reaches the same `get_user_id_from_name(mention)` fallback. The helper calls happen in the same order with the same short-circuiting. `Set.has` on a string gives the same result as the four strict-equality checks. There are no side effects or exceptions that change.
+>
+> Commit discipline and style: It is one coherent commit, and the message follows Zulip's `markdown: ...` format. It explains why (the handler mixed parsing with rendering) and notes the subtle fallback behavior. A small nit: the message doesn't mention the switch from the `||` chain to the Set. That change is trivial and related enough that it doesn't need its own commit. The comments were kept and tidied, with no "what changed" narration. Types are explicit (`number | undefined`). I found nothing that a Zulip maintainer would push back on.
+
