@@ -138,6 +138,39 @@ function show_next_unread_conversation_or_hide(): void {
     }
 }
 
+function update_above_bottom_of_view(scrolled_away: boolean): void {
+    if (showing_next_unread_conversation()) {
+        const mouse_in_use = scrolled_away || mouse_is_over_button();
+        if (mouse_in_use) {
+            show("scroll_to_bottom");
+        } else {
+            // The icon stays an arrow while the button fades out.
+            hide();
+        }
+    }
+    if (is_shown()) {
+        hide_once_not_hovered();
+    }
+}
+
+function update_at_bottom_of_view(): void {
+    assert(message_lists.current !== undefined);
+    if (!message_lists.current.data.fetch_status.has_found_newest()) {
+        // We are called again once the newest messages are fetched.
+        // Until then, an arrow that is already showing stays if this
+        // view offers one, so that it does not flicker between views.
+        if (showing_next_unread_conversation()) {
+            show_next_unread_conversation_or_hide();
+        } else {
+            hide();
+        }
+    } else if (message_lists.current.visibly_empty()) {
+        hide();
+    } else {
+        show_next_unread_conversation_or_hide();
+    }
+}
+
 // Safe to call whenever the scroll position or the message feed may
 // have changed.
 export function update(): void {
@@ -170,31 +203,9 @@ export function update(): void {
     scrolled_away_from_bottom_of_list_id = undefined;
 
     if (above_bottom_of_view()) {
-        if (showing_next_unread_conversation()) {
-            const mouse_in_use = scrolled_away || mouse_is_over_button();
-            if (mouse_in_use) {
-                show("scroll_to_bottom");
-            } else {
-                // The icon stays an arrow while the button fades out.
-                hide();
-            }
-        }
-        if (is_shown()) {
-            hide_once_not_hovered();
-        }
-    } else if (!message_lists.current.data.fetch_status.has_found_newest()) {
-        // We are called again once the newest messages are fetched.
-        // Until then, an arrow that is already showing stays if this
-        // view offers one, so that it does not flicker between views.
-        if (showing_next_unread_conversation()) {
-            show_next_unread_conversation_or_hide();
-        } else {
-            hide();
-        }
-    } else if (message_lists.current.visibly_empty()) {
-        hide();
+        update_above_bottom_of_view(scrolled_away);
     } else {
-        show_next_unread_conversation_or_hide();
+        update_at_bottom_of_view();
     }
 }
 

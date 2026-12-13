@@ -431,3 +431,36 @@ habit-hooks findings in the changed files (the targeted one in bold):
 >
 > **Style.** Types are explicit and comment density matches the old code, with existing comments moved rather than rewritten. No new comment narrates the change. I saw nothing that conflicts with AGENTS.md or the frontend rules.
 
+## 013: scroll_to_bottom_button: Extract helpers for above and at the bottom.
+
+- **When:** 2026-12-13 10:39 · run `2026-12-13_0937`, attempt 020 · session `20a2541e-9475-46e0-ad92-e9a3ea25e3e3`
+- **Finding:** `high-complexity` at `web/src/scroll_to_bottom_button.ts:143`: `export function update(): void {`
+- **Prompt:** [013-scroll_to_bottom_button-update.md](prompts/013-scroll_to_bottom_button-update.md)
+- **Tests re-run by the loop:** `web/tests/scroll_to_bottom_button.test.cjs` (1 node test files passed)
+- **Reviewer:** improvement
+
+habit-hooks findings in the changed files (the targeted one in bold):
+
+| File | Before | After |
+|---|---|---|
+| `web/src/scroll_to_bottom_button.ts` | high-complexity (**143**), oversized-file | oversized-file |
+
+**Agent's explanation:**
+
+> Moved update()'s two position branches unchanged into update_above_bottom_of_view() and update_at_bottom_of_view(), since each follows its own rules. update() now only checks whether it can act yet and which position applies.
+
+**Reviewer's explanation:**
+
+> The commit passes all four questions.
+>
+> **Design:** Before, `update()` did two jobs in one function: it decided whether it could act yet (no message list, still scrolling, animated scroll pending), and then ran a four-way if/else chain to choose what to show. Now `update()` holds only the guard clauses and a two-way dispatch on `above_bottom_of_view()`. The new helper names, `update_above_bottom_of_view` and `update_at_bottom_of_view`, match the existing predicate `above_bottom_of_view()`. They are not vague `_part1`/`_part2` names. Each helper is a coherent unit. The "above bottom" logic, which demotes an arrow to a chevron and starts the hide timer, really is separate from the "at bottom" logic, which waits for the newest messages, hides an empty feed, or offers the next unread conversation. No conditions were merged with `and`/`or` and no ternaries were added. One quibble: "at bottom of view" also covers a visibly empty feed, because `above_bottom_of_view()` returns false there. The helper handles that case explicitly, so the name is still reasonable.
+>
+> **Behavior:** The branch bodies moved verbatim, comments included, so the order of side effects is the same.
+> - `scrolled_away` is still computed, and `scrolled_away_from_bottom_of_list_id` still reset, before the dispatch. The value is passed to the first helper as a parameter.
+> - The only new statement is `assert(message_lists.current !== undefined)` in `update_at_bottom_of_view`. It is needed for type narrowing, cannot fail because `update()` already returned early when the list is undefined, and follows the pattern in `above_bottom_of_view()` and `next_unread_conversation_mode()`.
+> - No early returns were lost, no defaults changed, and there are no exceptions or queries involved.
+>
+> **Commit discipline:** It is one minimal idea: extracting two helpers with no behavior change. The message uses the `scroll_to_bottom_button:` prefix and an imperative summary ending in a period. The body explains why: the two positions follow unrelated rules, and `update()` becomes readable at a glance. It also states that the code moved unchanged, which helps review with `--color-moved`.
+>
+> **Style:** The comments come along unchanged and no new comments were added. The new code uses `const`, explicit `void` return types and a typed parameter, and its naming is consistent with the file.
+
