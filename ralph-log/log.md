@@ -68,3 +68,37 @@ habit-hooks findings in the changed files (the targeted one in bold):
 >
 > **Style:** The method names are clear and easy to grep, the type annotations are complete, and existing comments moved with their code unchanged. No comments describe the change, and the `# nocoverage` markers were kept.
 
+## 003: stripe: Extract building the webhook event from the request.
+
+- **When:** 2026-12-13 09:50 · run `2026-12-13_0937`, attempt 005 · session `951b823b-f952-4f11-bcdf-d87040a74b89`
+- **Finding:** `high-complexity` at `corporate/views/webhook.py:16`: `def stripe_webhook(request: HttpRequest) -> HttpResponse:`
+- **Prompt:** [003-webhook-stripe_webhook.md](prompts/003-webhook-stripe_webhook.md)
+- **Tests re-run by the loop:** `corporate.tests.test_stripe` (74 backend tests passed)
+- **Reviewer:** improvement
+
+habit-hooks findings in the changed files (the targeted one in bold):
+
+| File | Before | After |
+|---|---|---|
+| `corporate/views/webhook.py` | high-complexity (**16**), swallowed-exception (48) | swallowed-exception (44) |
+
+**Agent's explanation:**
+
+> Extracted signature verification and parsing of the Stripe webhook body into construct_stripe_event_from_request, which returns None where the view previously returned 400. stripe_webhook is now a flat sequence of guards plus dispatch on event type, and its high-complexity finding is gone.
+
+**Reviewer's explanation:**
+
+> I'd keep this commit. It passes all four questions.
+>
+> **Design:** The new helper, `construct_stripe_event_from_request`, does one real job: it verifies the signature and parses the body into a `stripe.Event`. That job is separate from what the view does with the event, and the name says what the helper does. The view now reads straight down: build the event (400 if that fails), check the API version, ignore event types it doesn't handle, skip duplicates, then dispatch on the type. This splits the work along its natural seam rather than just moving complexity into a `_part2`-style helper. Returning `None` to mean "bad request" is fine here, because every failure path returned the same bare 400 with no logging, so the view loses nothing it needs to know.
+>
+> **Behavior:** It's a pure refactoring. Each old `return HttpResponse(status=400)` in the verification and parsing code became `return None`, and the view turns `None` into that same 400. The order of side effects hasn't changed: `get_secret`, the `assert not settings.PRODUCTION` and the parsing all still run before the API-version check and before any database query. The exception handling is the same, including the catch-all `except Exception` in the dev branch, and the query count is unchanged. The `# nocoverage` comment moved along with the signature-verification branch it covers.
+>
+> **Commit discipline:** The commit holds one coherent change. The message follows Zulip's `subsystem: Imperative summary.` form and explains why: verifying the input is a separate job from handling the event. It also states that every path that returned 400 still does.
+>
+> **Style:** It follows existing patterns. The stripe import stays lazy at runtime, and the annotation imports it under `if TYPE_CHECKING:`, as other files in `corporate/views/` already do (`billing_page.py`, `event_status.py`, `session.py` and others). It adds no stray comments, and the type hints are correct.
+>
+> **Nits:**
+> - The `None` return loses which check failed, but the old code didn't record that either.
+> - The helper could have been private, but module-level helpers without an underscore are normal in this codebase.
+

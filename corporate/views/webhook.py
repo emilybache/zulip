@@ -1,5 +1,6 @@
 import json
 import logging
+from typing import TYPE_CHECKING
 
 from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
@@ -9,7 +10,39 @@ from django.views.decorators.csrf import csrf_exempt
 from corporate.models.stripe_state import Event, Invoice, Session
 from zproject.config import get_secret
 
+if TYPE_CHECKING:
+    import stripe
+
 billing_logger = logging.getLogger("corporate.stripe")
+
+
+def construct_stripe_event_from_request(request: HttpRequest) -> "stripe.Event | None":
+    import stripe
+
+    stripe_webhook_endpoint_secret = get_secret("stripe_webhook_endpoint_secret", "")
+    if (
+        stripe_webhook_endpoint_secret and not settings.TEST_SUITE
+    ):  # nocoverage: We can't verify the signature in test suite since we fetch the events
+        # from Stripe events API and manually post to the webhook endpoint.
+        stripe_signature = request.headers.get("Stripe-Signature")
+        if stripe_signature is None:
+            return None
+        try:
+            return stripe.Webhook.construct_event(
+                request.body,
+                stripe_signature,
+                stripe_webhook_endpoint_secret,
+            )
+        except ValueError:
+            return None
+        except stripe.SignatureVerificationError:
+            return None
+    else:
+        assert not settings.PRODUCTION
+        try:
+            return stripe.Event.construct_from(json.loads(request.body), stripe.api_key)
+        except Exception:
+            return None
 
 
 @csrf_exempt
@@ -23,30 +56,9 @@ def stripe_webhook(request: HttpRequest) -> HttpResponse:
         handle_invoice_voided_event,
     )
 
-    stripe_webhook_endpoint_secret = get_secret("stripe_webhook_endpoint_secret", "")
-    if (
-        stripe_webhook_endpoint_secret and not settings.TEST_SUITE
-    ):  # nocoverage: We can't verify the signature in test suite since we fetch the events
-        # from Stripe events API and manually post to the webhook endpoint.
-        stripe_signature = request.headers.get("Stripe-Signature")
-        if stripe_signature is None:
-            return HttpResponse(status=400)
-        try:
-            stripe_event = stripe.Webhook.construct_event(
-                request.body,
-                stripe_signature,
-                stripe_webhook_endpoint_secret,
-            )
-        except ValueError:
-            return HttpResponse(status=400)
-        except stripe.SignatureVerificationError:
-            return HttpResponse(status=400)
-    else:
-        assert not settings.PRODUCTION
-        try:
-            stripe_event = stripe.Event.construct_from(json.loads(request.body), stripe.api_key)
-        except Exception:
-            return HttpResponse(status=400)
+    stripe_event = construct_stripe_event_from_request(request)
+    if stripe_event is None:
+        return HttpResponse(status=400)
 
     if stripe_event.api_version != STRIPE_API_VERSION:
         error_message = f"Mismatch between billing system Stripe API version({STRIPE_API_VERSION}) and Stripe webhook event API version({stripe_event.api_version})."
