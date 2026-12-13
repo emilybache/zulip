@@ -732,6 +732,28 @@ export function clear_topic_links_for_testing(): void {
     pending_message_link_targets.clear();
 }
 
+// A message link, or a topic link anchored on a message, points to that
+// message's current location, which may differ from where it was when
+// the link was created (e.g. if its topic was resolved since). Until the
+// message is in the store, the channel/topic in the link's URL is the
+// best we know.
+function current_link_target(link: TopicLink): TopicLink {
+    if (link.message_id === undefined) {
+        return link;
+    }
+    const message = get(link.message_id);
+    if (message === undefined) {
+        return link;
+    }
+    assert(message.type === "stream");
+    return {
+        stream_id: message.stream_id,
+        topic: message.topic,
+        message_id: message.id,
+        kind: link.kind,
+    };
+}
+
 // Returns the cross-conversation links found in this narrow, resolved to
 // each target's current location. The popover view turns these into the
 // render context for the channel-icon link templates.
@@ -746,62 +768,43 @@ export function topic_links_from_narrow(stream_id: number, topic: string): Topic
     // by most recent, e.g. if a user fetches scrolls back in a conversation to
     // load more messages. So now we sort them, but we can sort by ID instead of
     // timestamp since messages are sorted temporally by ID.
-    const messages_with_links = narrow_map
+    const targets = narrow_map
         .keys()
         .toArray()
-        .toSorted((a, b) => a - b);
+        .toSorted((a, b) => a - b)
+        .flatMap((message_id) => narrow_map.get(message_id)!)
+        .map((link) => current_link_target(link));
 
     const links_from_narrow: TopicLink[] = [];
     // We keep a set of links for deduplication, and stringify the links because
     // sets of objects won't work due to the way object equality works in JavaScript.
     const added_links = new Set<string>();
 
-    for (const message_id of messages_with_links) {
-        for (const link of narrow_map.get(message_id)!) {
-            // A message link, or a topic link anchored on a message,
-            // points to that message's current location, which may
-            // differ from where it was when the link was created (e.g.
-            // if its topic was resolved since). Until the message is in
-            // the store, the channel/topic in the link's URL is the best
-            // we know.
-            let target = link;
-            if (link.message_id !== undefined) {
-                const message = get(link.message_id);
-                if (message !== undefined) {
-                    assert(message.type === "stream");
-                    target = {
-                        stream_id: message.stream_id,
-                        topic: message.topic,
-                        message_id: message.id,
-                        kind: link.kind,
-                    };
-                }
-            }
-            // Hide links to channels the user has lost access to, e.g.
-            // after being unsubscribed from a private channel, since the
-            // link maps aren't updated when that happens.
-            if (!stream_data.get_sub_by_id(target.stream_id)) {
-                continue;
-            }
-            // Hide links from this topic to the same topic, since those feel
-            // unnecessary to reference.
-            if (target.stream_id === stream_id && util.lower_same(target.topic, topic)) {
-                continue;
-            }
-            // Two message links are the same target only if they're to the
-            // same message, while two topic links to the same topic are still
-            // the same even if they use different anchor messages.
-            const link_string = JSON.stringify({
-                stream_id: target.stream_id,
-                topic: target.topic.toLowerCase(),
-                message_id: target.kind === "message" ? target.message_id : undefined,
-            });
-            if (added_links.has(link_string)) {
-                continue;
-            }
-            added_links.add(link_string);
-            links_from_narrow.push(target);
+    for (const target of targets) {
+        // Hide links to channels the user has lost access to, e.g.
+        // after being unsubscribed from a private channel, since the
+        // link maps aren't updated when that happens.
+        if (!stream_data.get_sub_by_id(target.stream_id)) {
+            continue;
         }
+        // Hide links from this topic to the same topic, since those feel
+        // unnecessary to reference.
+        if (target.stream_id === stream_id && util.lower_same(target.topic, topic)) {
+            continue;
+        }
+        // Two message links are the same target only if they're to the
+        // same message, while two topic links to the same topic are still
+        // the same even if they use different anchor messages.
+        const link_string = JSON.stringify({
+            stream_id: target.stream_id,
+            topic: target.topic.toLowerCase(),
+            message_id: target.kind === "message" ? target.message_id : undefined,
+        });
+        if (added_links.has(link_string)) {
+            continue;
+        }
+        added_links.add(link_string);
+        links_from_narrow.push(target);
     }
 
     return links_from_narrow;

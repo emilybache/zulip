@@ -249,3 +249,44 @@ habit-hooks findings in the changed files (the targeted one in bold):
 >
 > I only read the code; I didn't rerun lint or the node tests myself.
 
+## 008: message_store: Extract resolving a topic link to its current target.
+
+- **When:** 2026-12-13 10:10 · run `2026-12-13_0937`, attempt 012 · session `09822a61-4091-4386-93be-3eb63d1f4c7f`
+- **Finding:** `high-complexity` at `web/src/message_store.ts:738`: `export function topic_links_from_narrow(stream_id: number, topic: string): TopicLink[] {`
+- **Prompt:** [008-message_store-topic_links_from_narrow.md](prompts/008-message_store-topic_links_from_narrow.md)
+- **Tests re-run by the loop:** `web/tests/message_store.test.cjs`, `web/tests/message_events.test.cjs`, `web/tests/popover_menus_data.test.cjs` (3 node test files passed)
+- **Reviewer:** improvement
+
+habit-hooks findings in the changed files (the targeted one in bold):
+
+| File | Before | After |
+|---|---|---|
+| `web/src/message_store.ts` | high-complexity (**738**, 929, 1008, 1093), oversized-file | high-complexity (932, 1011, 1096), oversized-file |
+
+**Agent's explanation:**
+
+> Extracted current_link_target from topic_links_from_narrow and replaced the nested loop with a sort/flatMap/map pipeline, so the function now reads as resolve-then-filter-and-dedupe. Behavior is unchanged because resolving a link is a pure message-store lookup.
+
+**Reviewer's explanation:**
+
+> Verdict: improvement. All four questions pass.
+>
+> **Design.** Before this commit, `topic_links_from_narrow` had a nested loop that did two jobs at once: it worked out where each link currently points, and it filtered and deduplicated the links. The commit moves the first job into `current_link_target(link)`. That name is clear and greppable. The helper uses early returns and takes over the long comment explaining why a link follows its message to wherever it lives now. That comment now sits on the function it describes. The main function becomes one flat loop over the resolved targets, with each filter keeping its own `continue` and its own comment. This splits along a real concept, not into `_part1`/`_part2` pieces, and no conditions were merged to get under the limit. The helper has one caller and needs no extra state, so it adds little indirection.
+>
+> **Behavior.** It is a pure refactoring:
+> - `get()` only reads `stored_messages`.
+> - `stream_data.get_sub_by_id` and `util.lower_same` are also read-only.
+> - Resolving every link up front instead of one at a time inside the loop therefore gives the same results.
+> - The order is the same: links are still visited by sorted message ID, with each message's links in their original order. Deduplication keeps the same first occurrence and the output order is unchanged.
+> - Messages missing from the store and links without a `message_id` still return the original link object.
+> - The only exception path is `assert(message.type === "stream")`. It now fires while the targets list is being built rather than partway through the loop. Nothing observable happens between those two points (no side effects, and a throw discards the partial output), so this changes nothing.
+> - The two callers (`topic_popover.ts`, `popover_menus_data.ts`) only consume the returned array.
+>
+> **Commit discipline.** The commit does one thing and touches one file. The message follows Zulip's `subsystem: Imperative summary.` format and explains both why (the function now reads as sort, resolve, then filter and deduplicate) and why behavior is preserved (resolving is a pure lookup).
+>
+> **Style.** Comment density matches the surrounding code, and no comment describes the change itself. Types are explicit. Renaming `messages_with_links` to `targets` fits the new pipeline, and the existing sorting comment still makes sense above it.
+>
+> Two small nits, neither worth reworking the commit for:
+> - `.map((link) => current_link_target(link))` could simply be `.map(current_link_target)`.
+> - The sorting comment above the pipeline still talks about "messages" while the variable now holds resolved link targets.
+
