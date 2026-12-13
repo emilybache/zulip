@@ -889,31 +889,10 @@ export function can_unsubscribe_others(sub: StreamSubscription): boolean {
     );
 }
 
-export let can_post_messages_in_stream = function (
+function has_stream_access_for_posting(
     stream: StreamSubscription,
-    sender_id: number = current_user.user_id,
+    sender: CurrentUser | User,
 ): boolean {
-    if (stream.is_archived || page_params.is_spectator) {
-        return false;
-    }
-
-    let sender: CurrentUser | User;
-    if (sender_id === current_user.user_id) {
-        sender = current_user;
-    } else {
-        sender = people.get_by_user_id(sender_id);
-    }
-    const can_send_message_group = stream.can_send_message_group;
-    const has_group_permission = settings_data.user_has_permission_for_group_setting(
-        can_send_message_group,
-        "can_send_message_group",
-        "stream",
-        sender,
-    );
-    if (!has_group_permission) {
-        return false;
-    }
-
     // All users have permission to send messages to
     // web public streams, even though guests can
     // access only subscribed streams for now.
@@ -947,6 +926,34 @@ export let can_post_messages_in_stream = function (
     }
 
     return false;
+}
+
+export let can_post_messages_in_stream = function (
+    stream: StreamSubscription,
+    sender_id: number = current_user.user_id,
+): boolean {
+    if (stream.is_archived || page_params.is_spectator) {
+        return false;
+    }
+
+    let sender: CurrentUser | User;
+    if (sender_id === current_user.user_id) {
+        sender = current_user;
+    } else {
+        sender = people.get_by_user_id(sender_id);
+    }
+    const can_send_message_group = stream.can_send_message_group;
+    const has_group_permission = settings_data.user_has_permission_for_group_setting(
+        can_send_message_group,
+        "can_send_message_group",
+        "stream",
+        sender,
+    );
+    if (!has_group_permission) {
+        return false;
+    }
+
+    return has_stream_access_for_posting(stream, sender);
 };
 
 export function rewire_can_post_messages_in_stream(

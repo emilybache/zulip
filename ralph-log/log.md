@@ -464,3 +464,33 @@ habit-hooks findings in the changed files (the targeted one in bold):
 >
 > **Style:** The comments come along unchanged and no new comments were added. The new code uses `const`, explicit `void` return types and a typed parameter, and its naming is consistent with the file.
 
+## 014: stream_data: Extract helper for stream access in posting permission.
+
+- **When:** 2026-12-13 10:41 · run `2026-12-13_0937`, attempt 021 · session `6e8956e4-a2b9-48bf-8c93-cb2f67b3623f`
+- **Finding:** `high-complexity` at `web/src/stream_data.ts:892`: `export let can_post_messages_in_stream = function (`
+- **Prompt:** [014-stream_data-can_post_messages_in_stream.md](prompts/014-stream_data-can_post_messages_in_stream.md)
+- **Tests re-run by the loop:** `web/tests/stream_data.test.cjs`, `web/tests/compose_validate.test.cjs` (2 node test files passed)
+- **Reviewer:** improvement
+
+habit-hooks findings in the changed files (the targeted one in bold):
+
+| File | Before | After |
+|---|---|---|
+| `web/src/stream_data.ts` | high-complexity (**892**), oversized-file | oversized-file |
+
+**Agent's explanation:**
+
+> Split can_post_messages_in_stream so it handles only the archived/spectator guards, the sender lookup and the can_send_message_group check. The channel-access rules (web-public, subscribed, guest, public, group content access) moved into a new has_stream_access_for_posting helper with their checks in the same order, so behavior is unchanged.
+
+**Reviewer's explanation:**
+
+> I'd keep this commit. It passes all four questions.
+>
+> **Design:** The function now splits along a real boundary, not just to get under the complexity limit. `can_post_messages_in_stream` keeps the checks that apply everywhere: the archived and spectator guards, the sender lookup and the `can_send_message_group` permission. It then hands off to `has_stream_access_for_posting(stream, sender)`, which holds the channel-access rules in their original order: web-public, subscribed, guest, public, then group content access with protected history. Each part is a sequence of early returns that reads well alone. The helper takes the already-resolved `sender` object, so it doesn't look the sender up a second time. Its name is greppable and says what it decides. The one quibble is that a web-public channel returns true even for guests who aren't subscribed. "Access" is a bit loose there, but the existing comment explains it.
+>
+> **Behavior:** It's a pure move. The guards, the sender lookup and the group-permission check still run first and still return false early in the same order. The helper's body is a verbatim copy of the old tail, including the final `return false`. Calls to `people.get_by_user_id` and `user_has_permission_for_group_setting` happen the same number of times. The `export let` and `rewire_can_post_messages_in_stream` setup that tests rely on is unchanged, and the helper is private to the module.
+>
+> **Commit discipline:** It's one minimal, coherent idea. Git shows the diff as the guard block moving down rather than the access rules moving out, but it is still easy to review with `--color-moved`. The message follows Zulip's `subsystem: Imperative summary.` format and explains why: the function mixed two separate questions.
+>
+> **Style:** The new code adds no comments and keeps the existing ones, it is typed (`CurrentUser | User`), it uses no line-number references, and it follows the surrounding code's conventions.
+
