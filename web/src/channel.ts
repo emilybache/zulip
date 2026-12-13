@@ -66,6 +66,59 @@ function call(args: AjaxRequestHandlerOptions): JQuery.jqXHR<unknown> | undefine
     });
 }
 
+// Returns whether the 401 was fully handled here, in which case the
+// request's own error handler should not run.
+function handle_unauthorized_error(orig_password_changes: number): boolean {
+    if (password_change_in_progress || orig_password_changes !== password_changes) {
+        // The backend for handling password change API requests
+        // will replace the user's session; this results in a
+        // brief race where any API request will fail with a 401
+        // error after the old session is deactivated but before
+        // the new one has been propagated to the browser.  So we
+        // skip our normal HTTP 401 error handling if we're in the
+        // process of executing a password change.
+        return true;
+    }
+
+    if (page_params.page_type !== "home") {
+        return false;
+    }
+
+    if (page_params.is_spectator) {
+        // In theory, the spectator implementation should be
+        // designed to prevent accessing widgets that would
+        // make network requests not available to spectators.
+        //
+        // In the case that we have a bug in that logic, we
+        // prefer the user experience of offering the
+        // login_to_access widget over reloading the page.
+        spectators.login_to_access();
+        return false;
+    }
+
+    // We got logged out somehow, perhaps from another window
+    // changing the user's password, or a session timeout.  We
+    // could display an error message, but jumping right to
+    // the login page conveys the same information with a
+    // smoother relogin experience.
+    window.location.replace(page_params.login_page);
+    return true;
+}
+
+function handle_forbidden_error(xhr: JQuery.jqXHR<unknown>, args: AjaxRequestHandlerOptions): void {
+    if (xhr.responseJSON === undefined) {
+        blueslip.error("Unexpected 403 response from server", {
+            xhr: xhr.responseText,
+            args,
+        });
+    } else if (
+        z.object({code: z.literal("CSRF_FAILED")}).safeParse(xhr.responseJSON).success &&
+        reload_state.csrf_failed_handler !== undefined
+    ) {
+        reload_state.csrf_failed_handler();
+    }
+}
+
 function call_in_span(
     span: Sentry.Span | undefined,
     args: AjaxRequestHandlerOptions,
@@ -99,47 +152,12 @@ function call_in_span(
         }
 
         if (xhr.status === 401) {
-            if (password_change_in_progress || orig_password_changes !== password_changes) {
-                // The backend for handling password change API requests
-                // will replace the user's session; this results in a
-                // brief race where any API request will fail with a 401
-                // error after the old session is deactivated but before
-                // the new one has been propagated to the browser.  So we
-                // skip our normal HTTP 401 error handling if we're in the
-                // process of executing a password change.
-                return;
-            }
-
-            if (page_params.page_type === "home" && page_params.is_spectator) {
-                // In theory, the spectator implementation should be
-                // designed to prevent accessing widgets that would
-                // make network requests not available to spectators.
-                //
-                // In the case that we have a bug in that logic, we
-                // prefer the user experience of offering the
-                // login_to_access widget over reloading the page.
-                spectators.login_to_access();
-            } else if (page_params.page_type === "home") {
-                // We got logged out somehow, perhaps from another window
-                // changing the user's password, or a session timeout.  We
-                // could display an error message, but jumping right to
-                // the login page conveys the same information with a
-                // smoother relogin experience.
-                window.location.replace(page_params.login_page);
+            const error_handled = handle_unauthorized_error(orig_password_changes);
+            if (error_handled) {
                 return;
             }
         } else if (xhr.status === 403) {
-            if (xhr.responseJSON === undefined) {
-                blueslip.error("Unexpected 403 response from server", {
-                    xhr: xhr.responseText,
-                    args,
-                });
-            } else if (
-                z.object({code: z.literal("CSRF_FAILED")}).safeParse(xhr.responseJSON).success &&
-                reload_state.csrf_failed_handler !== undefined
-            ) {
-                reload_state.csrf_failed_handler();
-            }
+            handle_forbidden_error(xhr, args);
         }
         orig_error(xhr, error_type, xhn);
     };

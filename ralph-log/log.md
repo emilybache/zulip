@@ -143,3 +143,41 @@ habit-hooks findings in the changed files (the targeted one in bold):
 > - `Number(b) - Number(a)` is a little terse.
 > - The `||`-on-numbers idiom is new to this file.
 
+## 005: channel: Extract handlers for 401 and 403 error responses.
+
+- **When:** 2026-12-13 09:58 · run `2026-12-13_0937`, attempt 008 · session `4c144b7e-c9f0-45fd-8844-afb401e63d9f`
+- **Finding:** `high-complexity` at `web/src/channel.ts:86`: `args.error = function wrapped_error(xhr, error_type, xhn) {`
+- **Prompt:** [005-channel-wrapped_error.md](prompts/005-channel-wrapped_error.md)
+- **Tests re-run by the loop:** `web/tests/channel.test.cjs` (1 node test files passed)
+- **Reviewer:** improvement
+
+habit-hooks findings in the changed files (the targeted one in bold):
+
+| File | Before | After |
+|---|---|---|
+| `web/src/channel.ts` | high-complexity (**86**), oversized-file | oversized-file |
+
+**Agent's explanation:**
+
+> Moved the 401 (session loss / password-change race) and 403 (CSRF / unexpected 403) handling out of wrapped_error into two named functions, so the callback is now a short dispatcher. The 401 helper returns whether it fully handled the error, so the caller's error handler is still skipped in exactly the same cases as before.
+
+**Reviewer's explanation:**
+
+> Verdict: improvement. The commit passes all four questions. It has one small weakness in naming, described under Design.
+>
+> **Behavior: it is a pure refactoring.** I checked every 401 path against the old code:
+> - **Password change in progress, or the password-change count has moved:** the old code returned early. The new helper returns true, so the callback still returns and the caller's `orig_error` is skipped.
+> - **Home page, spectator:** the old code called `spectators.login_to_access()` and then fell through to `orig_error`. The new helper makes the same call and returns false, so it still falls through.
+> - **Home page, not a spectator:** the old code called `window.location.replace(login_page)` and returned. The new helper returns true, so the callback still returns.
+> - **Not the home page:** the old code fell through to `orig_error`. The new helper returns false.
+>
+> The 403 branch was moved without changes, and it still falls through to `orig_error` afterwards. The Sentry span handling and the reload check still run first, in the same order. Both helpers only read module-level state (`password_change_in_progress`, `password_changes`), and the per-request `orig_password_changes` is passed in as an argument. Nothing new can throw.
+>
+> **Design: clearer than before.** `wrapped_error` is now a short dispatcher: span bookkeeping, then the reload check, then a branch on the status code, then the caller's error handler. The names `handle_unauthorized_error` and `handle_forbidden_error` say what they do and are easy to grep for. The 401 logic is easier to follow too: the old code had two `else if` branches that both repeated `page_type === "home"`, and the helper replaces them with one early return.
+>
+> The weak spot is the boolean return. "Fully handled" is a slightly odd contract because the spectator path does take an action and still returns false. A comment above the function documents this, so it is acceptable, but a maintainer might prefer a name that says the caller's handler should be skipped. The `const error_handled = ...; if (error_handled)` step is a little verbose; calling the helper directly in the `if` would read just as well. Neither point is serious.
+>
+> **Commit discipline: passes.** The commit is one coherent change. It only extracts code: every original comment is kept word for word and nothing unrelated is touched. The message follows Zulip's `channel: ...` summary format and explains why: the callback mixed four separate jobs, and the 401 helper's return value preserves when the caller's handler is skipped.
+>
+> **Style: passes.** Names are snake_case and greppable, the code is fully typed, and it uses `const`. Each comment sits on its own line and none of them describes the change being made.
+
