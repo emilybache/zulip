@@ -339,30 +339,27 @@ export function set_up_combined(
         },
         matcher(query: string): (item: TypeaheadItem) => boolean {
             query = typeahead.clean_query_lowercase(query);
+            // A leading "@" restricts the matches to user groups.
+            const is_user_group_query = include_user_groups && query.startsWith("@");
 
             return (item: TypeaheadItem): boolean => {
-                if (include_streams(query) && item.type === "stream") {
+                if (item.type === "stream") {
+                    if (!include_streams(query)) {
+                        return false;
+                    }
                     const stream_query = query.trim().slice(1);
                     return item.name.toLowerCase().includes(stream_query);
                 }
 
-                if (include_user_groups && query.startsWith("@")) {
-                    if (item.type === "user_group") {
-                        const normalized_query = query.slice(1);
-                        return group_matcher(normalized_query, item);
+                if (item.type === "user_group") {
+                    if (!include_user_groups) {
+                        return false;
                     }
-                    return false;
+                    const group_query = is_user_group_query ? query.slice(1) : query;
+                    return group_matcher(group_query, item);
                 }
 
-                let matches = false;
-                if (include_user_groups && item.type === "user_group") {
-                    matches = group_matcher(query, item);
-                }
-
-                if (include_users && item.type === "user") {
-                    matches ||= person_matcher(query, item);
-                }
-                return matches;
+                return include_users && !is_user_group_query && person_matcher(query, item);
             };
         },
         sorter(matches: TypeaheadItem[], query: string): TypeaheadItem[] {

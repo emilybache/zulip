@@ -320,3 +320,36 @@ habit-hooks findings in the changed files (the targeted one in bold):
 >
 > **Style.** Names are clear and greppable. The TODO comment moved along with its code unchanged. Types are explicit. Defining the helper after its use is allowed, because the ESLint config sets `no-use-before-define` with `functions: false`. The warning text still names `get_mention_syntax`, which is right, since that is the public entry point and the existing test expects that text.
 
+## 010: pill_typeahead: Branch the combined matcher on the item type.
+
+- **When:** 2026-12-13 10:25 · run `2026-12-13_0937`, attempt 016 · session `165679d8-effc-4f81-96b1-778a75d84879`
+- **Finding:** `high-complexity` at `web/src/pill_typeahead.ts:343`: `return (item: TypeaheadItem): boolean => {`
+- **Prompt:** [010-pill_typeahead-return.md](prompts/010-pill_typeahead-return.md)
+- **Tests re-run by the loop:** `web/tests/pill_typeahead.test.cjs` (1 node test files passed)
+- **Reviewer:** improvement
+
+habit-hooks findings in the changed files (the targeted one in bold):
+
+| File | Before | After |
+|---|---|---|
+| `web/src/pill_typeahead.ts` | high-complexity (**343**, 368), oversized-file, oversized-function (246) | high-complexity (365), oversized-file, oversized-function (246) |
+
+**Agent's explanation:**
+
+> Restructured the set_up_combined matcher to branch once per item type (stream, user group, user), computing the leading-"@" user-group-only rule once up front, so each type's matching rule lives in one place instead of being spread across interleaved query and type checks. Lint and pill_typeahead node tests pass, and the finding is gone with no new ones.
+
+**Reviewer's explanation:**
+
+> Design: The old matcher mixed checks on the query (`include_streams(query)`, a leading "@") with checks on `item.type`. To find the rule for any one type, you had to trace several branches and a `matches ||=` accumulator. The new version checks each item type once (stream, user_group, then user) and computes the leading-"@" rule up front as a clearly named `is_user_group_query`. Each type's rule now sits in one place, which makes it easier to read and safer to change. The single complexity is gone, not moved into helpers with vague names. The final `include_users && !is_user_group_query && person_matcher(...)` is a natural boolean expression, not a condition merged just to get under the limit. The `group_query` ternary is a real choice between two values, not a trick to pass the check.
+>
+> Behavior: I checked it case by case and it is equivalent.
+> - Stream items: before, a stream fell through when `include_streams(query)` was false. Then it either hit the "@" branch, which returns false, or the accumulator, which stays false because the item is neither a group nor a user. Now it returns false directly, so the result is the same.
+> - User-group items: when `include_user_groups` is false, the old code skipped the "@" branch and left `matches` false. The new code returns false. When it is true, both versions use `query.slice(1)` for an "@" query and `query` otherwise, so they match.
+> - User items: before, an "@" query with `include_user_groups` returned false. Otherwise the result was `include_users && person_matcher`. The new expression computes exactly that.
+> - Type safety: `TypeaheadItem` is a union of exactly three types (`UserGroupPillData | StreamPillData | UserPillData`). After the two type checks, TypeScript narrows `item` to `UserPillData`, so dropping the explicit `item.type === "user"` check is safe and checked by the compiler.
+> - The matcher has no side effects and no exceptions, and `include_streams(query)` is a pure function, so evaluating it lazily changes nothing.
+>
+> Commit discipline: it's one small, coherent change in one function. The message uses the `pill_typeahead:` prefix and ends with a period. It explains why: each type's rule was spread across several branches. It also states that behavior is unchanged and spells out the three preserved rules, which helps a reviewer.
+>
+> Style: Names are clear and greppable (`is_user_group_query`, `group_query`). The one new comment explains the meaning of the "@" rule and does not describe the change. Typing is intact. One minor nit: `item_html` and `updater` in the same file still use the old `include_streams(query) && item.type === ...` style, so the file is now slightly inconsistent. That doesn't make this function worse.
+
