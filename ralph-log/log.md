@@ -494,3 +494,40 @@ habit-hooks findings in the changed files (the targeted one in bold):
 >
 > **Style:** The new code adds no comments and keeps the existing ones, it is typed (`CurrentUser | User`), it uses no line-number references, and it follows the surrounding code's conventions.
 
+## 015: stream_events: Extract helper for permission group setting updates.
+
+- **When:** 2026-12-13 11:09 · run `2026-12-13_0937`, attempt 022 · session `09e5cdf5-e702-4d99-92fd-b03371de84d2`
+- **Finding:** `high-complexity` at `web/src/stream_events.ts:74`: `export function update_property<P extends keyof UpdatableStreamProperties>(`
+- **Prompt:** [015-stream_events-update_property.md](prompts/015-stream_events-update_property.md)
+- **Tests re-run by the loop:** `web/tests/stream_events.test.cjs` (1 node test files passed)
+- **Reviewer:** improvement
+
+habit-hooks findings in the changed files (the targeted one in bold):
+
+| File | Before | After |
+|---|---|---|
+| `web/src/stream_events.ts` | high-complexity (**74**, 279), oversized-file, oversized-function (74) | high-complexity (284), oversized-file, oversized-function (108) |
+
+**Agent's explanation:**
+
+> Moved the permission-group-setting branch of update_property, which has its own follow-up switch, into a function named for that job. update_property now reads as guards followed by a dispatch through the updaters table. The property and value are parsed once now instead of twice, which doesn't change behavior because both parses are pure.
+
+**Reviewer's explanation:**
+
+> I'd keep this commit. All four questions pass.
+>
+> **Design: clearer.** The permission-group branch was the one part of `update_property` that didn't go through the `updaters` table. It made its own call, ran a follow-up switch over five settings, then made a second call. The commit moves that whole block, unchanged, into `update_stream_permission_group_setting(sub, setting_name, value)`. That function does one job: apply a stream permission-group setting change and refresh the UI that depends on it. Its parameters use the narrow types `StreamPermissionGroupSetting` and `GroupSettingValue` instead of the generic `P` / `UpdatableStreamProperties[P]`, so the switch now checks against the actual setting names. `update_property` now reads as two early-return guards followed by the dispatch through `updaters`. This isn't a `_part1`/`_part2` split or a ternary trick to get under the complexity limit.
+>
+> The helper has the same name as `stream_settings_ui.update_stream_permission_group_setting`, which it calls. The module prefix keeps the two apart, and the local one is the wider wrapper, so I don't count this as a problem. A slightly more distinct name would still be nice.
+>
+> **Behavior: pure refactoring.** The old code parsed the property and value twice: once for the `stream_settings_ui` call and once for the `user_group_edit` call. The new code parses each once at the call site, before any side effect happens, so a parse failure would still throw before anything runs. Both are pure zod parses, so dropping the second one changes nothing. The order of side effects is the same:
+> 1. `stream_settings_ui.update_stream_permission_group_setting`
+> 2. the switch
+> 3. `user_group_edit.update_stream_setting_in_permissions_panel`
+>
+> The argument order for each callee is kept: `(name, sub, value)` for the first and `(name, value, sub)` for the second. The early `return` stays in `update_property`. The comment on `can_resolve_topics_group` moved over verbatim.
+>
+> **Commit discipline: good.** It's one coherent extraction, and the parse cleanup falls naturally out of passing the parsed values into the helper. The message uses the `stream_events:` prefix and an imperative summary. It explains why: the branch didn't fit the table-dispatch structure. It also explains why removing the duplicate parse is safe.
+>
+> **Style: fine.** Both types it imports are real exported types (`state_data.ts`'s `GroupSettingValue` and `stream_types.ts`'s `StreamPermissionGroupSetting`), and the imports are type-only. The names are greppable and match the existing `update_stream_setting` helper next to it. No comments were added, and nothing in the frontend rules is violated.
+

@@ -24,7 +24,7 @@ import * as people from "./people.ts";
 import * as recent_view_ui from "./recent_view_ui.ts";
 import * as settings_notifications from "./settings_notifications.ts";
 import * as settings_streams from "./settings_streams.ts";
-import {realm} from "./state_data.ts";
+import {type GroupSettingValue, realm} from "./state_data.ts";
 import * as stream_color_events from "./stream_color_events.ts";
 import * as stream_create from "./stream_create.ts";
 import * as stream_data from "./stream_data.ts";
@@ -34,6 +34,7 @@ import * as stream_settings_api from "./stream_settings_api.ts";
 import * as stream_settings_data from "./stream_settings_data.ts";
 import * as stream_settings_ui from "./stream_settings_ui.ts";
 import {
+    type StreamPermissionGroupSetting,
     type UpdatableStreamProperties,
     stream_permission_group_settings_schema,
 } from "./stream_types.ts";
@@ -71,6 +72,39 @@ function update_stream_setting(
     sub[setting] = value;
 }
 
+function update_stream_permission_group_setting(
+    sub: StreamSubscription,
+    setting_name: StreamPermissionGroupSetting,
+    value: GroupSettingValue,
+): void {
+    stream_settings_ui.update_stream_permission_group_setting(setting_name, sub, value);
+    switch (setting_name) {
+        case "can_subscribe_group":
+        case "can_add_subscribers_group":
+            stream_settings_ui.update_subscription_elements(sub);
+            break;
+        case "can_administer_channel_group": {
+            const settings_sub = stream_settings_data.get_sub_for_settings(sub);
+            stream_ui_updates.update_add_subscriptions_elements(settings_sub);
+            break;
+        }
+        case "can_resolve_topics_group":
+            // Technically we just need to rerender the message recipient
+            // bars to update the buttons for editing or resolving a topic,
+            // but because these policies are changed rarely, it's fine to
+            // rerender the entire message feed.
+            message_live_update.rerender_messages_view();
+            break;
+        case "can_create_topic_group":
+            stream_ui_updates.update_history_public_to_subscribers_state(
+                $("#stream_settings"),
+                sub,
+            );
+            break;
+    }
+    user_group_edit.update_stream_setting_in_permissions_panel(setting_name, value, sub);
+}
+
 export function update_property<P extends keyof UpdatableStreamProperties>(
     stream_id: number,
     property: P,
@@ -104,39 +138,10 @@ export function update_property<P extends keyof UpdatableStreamProperties>(
     }
 
     if (Object.keys(realm.server_supported_permission_settings.stream).includes(property)) {
-        stream_settings_ui.update_stream_permission_group_setting(
-            stream_permission_group_settings_schema.parse(property),
+        update_stream_permission_group_setting(
             sub,
-            group_setting_value_schema.parse(value),
-        );
-        switch (property) {
-            case "can_subscribe_group":
-            case "can_add_subscribers_group":
-                stream_settings_ui.update_subscription_elements(sub);
-                break;
-            case "can_administer_channel_group": {
-                const settings_sub = stream_settings_data.get_sub_for_settings(sub);
-                stream_ui_updates.update_add_subscriptions_elements(settings_sub);
-                break;
-            }
-            case "can_resolve_topics_group":
-                // Technically we just need to rerender the message recipient
-                // bars to update the buttons for editing or resolving a topic,
-                // but because these policies are changed rarely, it's fine to
-                // rerender the entire message feed.
-                message_live_update.rerender_messages_view();
-                break;
-            case "can_create_topic_group":
-                stream_ui_updates.update_history_public_to_subscribers_state(
-                    $("#stream_settings"),
-                    sub,
-                );
-                break;
-        }
-        user_group_edit.update_stream_setting_in_permissions_panel(
             stream_permission_group_settings_schema.parse(property),
             group_setting_value_schema.parse(value),
-            sub,
         );
         return;
     }
