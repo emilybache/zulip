@@ -163,6 +163,51 @@ export function set_name_in_mention_element(
     wrap_mention_content_in_dom_element(element, user_is_bot);
 }
 
+function user_mention_refers_to_current_user(
+    user_id: "*" | number | undefined,
+    message: Message | undefined,
+): boolean {
+    if (message === undefined || user_id === undefined) {
+        return false;
+    }
+    if (user_id === "*") {
+        return message.stream_wildcard_mentioned;
+    }
+    return people.is_my_user_id(user_id);
+}
+
+function update_specific_user_mention_element(element: HTMLElement, user_id: number): void {
+    const user_is_bot = people.is_valid_bot_user(user_id);
+    if ($(element).find(".highlight").length > 0) {
+        // Keep the existing name when searching for text
+        // inside the highlight.
+        wrap_mention_content_in_dom_element(element, user_is_bot);
+        return;
+    }
+
+    const person = people.maybe_get_user_by_id(user_id, true);
+    if (person === undefined || person.is_inaccessible_user) {
+        // Note that person might be undefined in some
+        // unpleasant corner cases involving data import
+        // or when guest users cannot access all users in
+        // the organization.
+        //
+        // In these cases, the best we can do is leave the
+        // existing name in the existing mention pill
+        // HTML. Clicking on the pill will show the
+        // "Unknown user" popover.
+        if (person === undefined) {
+            people.add_inaccessible_user(user_id);
+        }
+        wrap_mention_content_in_dom_element(element);
+        return;
+    }
+
+    // Edit the mention text to show the user's current name.
+    set_name_in_mention_element(element, person.full_name, user_id);
+    wrap_mention_content_in_dom_element(element, user_is_bot);
+}
+
 export const update_elements = ($content: JQuery): void => {
     let message: Message | undefined;
     // Set the rtl class if the text has an rtl direction
@@ -191,43 +236,17 @@ export const update_elements = ($content: JQuery): void => {
     $content.find(".user-mention").each(function (): void {
         const user_id = get_user_id_for_mention_button(this);
         message ??= get_message_for_message_content($content);
-        const user_is_bot =
-            user_id !== undefined && user_id !== "*" && people.is_valid_bot_user(user_id);
         // We give special highlights to the mention buttons
         // that refer to the current user.
-        if (user_id === "*" && message?.stream_wildcard_mentioned) {
-            $(this).addClass("user-mention-me");
-        }
-        if (user_id !== undefined && user_id !== "*" && people.is_my_user_id(user_id) && message) {
+        if (user_mention_refers_to_current_user(user_id, message)) {
             $(this).addClass("user-mention-me");
         }
 
-        if (user_id && user_id !== "*" && $(this).find(".highlight").length === 0) {
-            // If it's a mention of a specific user, edit the mention
-            // text to show the user's current name, assuming that
-            // you're not searching for text inside the highlight.
-            const person = people.maybe_get_user_by_id(user_id, true);
-            if (person === undefined || person.is_inaccessible_user) {
-                // Note that person might be undefined in some
-                // unpleasant corner cases involving data import
-                // or when guest users cannot access all users in
-                // the organization.
-                //
-                // In these cases, the best we can do is leave the
-                // existing name in the existing mention pill
-                // HTML. Clicking on the pill will show the
-                // "Unknown user" popover.
-                if (person === undefined) {
-                    people.add_inaccessible_user(user_id);
-                }
-                wrap_mention_content_in_dom_element(this);
-                return;
-            }
-
-            set_name_in_mention_element(this, person.full_name, user_id);
+        if (!user_id || user_id === "*") {
+            wrap_mention_content_in_dom_element(this);
+            return;
         }
-
-        wrap_mention_content_in_dom_element(this, user_is_bot);
+        update_specific_user_mention_element(this, user_id);
     });
 
     $content.find(".topic-mention").each(function (): void {

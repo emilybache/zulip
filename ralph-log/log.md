@@ -353,3 +353,42 @@ habit-hooks findings in the changed files (the targeted one in bold):
 >
 > Style: Names are clear and greppable (`is_user_group_query`, `group_query`). The one new comment explains the meaning of the "@" rule and does not describe the change. Typing is intact. One minor nit: `item_html` and `updater` in the same file still use the old `include_streams(query) && item.type === ...` style, so the file is now slightly inconsistent. That doesn't make this function worse.
 
+## 011: rendered_markdown: Extract helpers for rendering user mentions.
+
+- **When:** 2026-12-13 10:35 · run `2026-12-13_0937`, attempt 018 · session `618903b9-3b51-4a95-ada4-ebf50fd1e062`
+- **Finding:** `high-complexity` at `web/src/rendered_markdown.ts:191`: `$content.find(".user-mention").each(function (): void {`
+- **Prompt:** [011-rendered_markdown-rendered_markdown.md](prompts/011-rendered_markdown-rendered_markdown.md)
+- **Tests re-run by the loop:** `web/tests/rendered_markdown.test.cjs` (1 node test files passed)
+- **Reviewer:** improvement
+
+habit-hooks findings in the changed files (the targeted one in bold):
+
+| File | Before | After |
+|---|---|---|
+| `web/src/rendered_markdown.ts` | high-complexity (**191**), oversized-file, oversized-function (166) | oversized-file, oversized-function (211) |
+
+**Agent's explanation:**
+
+> Split the user-mention callback in update_elements into user_mention_refers_to_current_user and update_specific_user_mention_element, using early returns for wildcard, highlighted and unknown-user mentions, so each decision is named and the callback reads flat. Behavior is preserved, including falsy user IDs skipping the name update.
+
+**Reviewer's explanation:**
+
+> Design: The old callback mixed three separate decisions in one place: a `user_is_bot` precompute guarded by `user_id !== undefined && user_id !== "*"`, two separate `user-mention-me` checks, and a long nested `if` with an early return partway through. The commit splits this into `user_mention_refers_to_current_user`, which puts the wildcard and own-ID rules in one function with guard clauses, and `update_specific_user_mention_element`, which handles the highlight, unknown/inaccessible and normal cases with early returns. Both names say what the helper does, and each helper does one thing. These are not `_part1`/`_part2` helpers, no conditions were merged with `and`/`or` just to get under a limit, and the callback now reads flat. It is easier to change safely: for example, the bot flag is now clearly only relevant to specific-user mentions.
+>
+> Behavior: I checked each case.
+> - The `user-mention-me` class gets the same result for "*", for numeric IDs, and when there is no message. The old code called `is_my_user_id` even without a message, but that call has no side effects.
+> - Undefined, "*", 0 and NaN IDs: the old code wrapped them with `user_is_bot`. That was false for undefined and "*", and for 0 or NaN it was `is_valid_bot_user`, which is `maybe_get_user_by_id(id, true)?.is_bot ?? false`, so false in practice. The new code wraps them with the default `is_bot=false`.
+> - Highlighted mentions: still wrapped with `user_is_bot` and the name is not updated.
+> - Unknown or inaccessible users: still call `add_inaccessible_user` only when the user is undefined, and still wrap without the bot flag.
+> - Normal mentions: the name is set and then wrapped with the bot flag, in the same order as before.
+> - `is_valid_bot_user` is now called later and skipped for 0/NaN IDs, but it has no side effects.
+> - `message ??=` is still evaluated lazily inside the loop.
+>
+> Existing node tests in `web/tests/rendered_markdown.test.cjs` exercise the own-user, wildcard, email, missing, inaccessible and guest paths. I did not run the tests.
+>
+> Commit discipline and style: It is one file and one idea, with a correct `rendered_markdown:` prefix. The message explains why (one tangle of conditions) and covers the subtle 0/NaN edge case. The comments it keeps are the original ones, trimmed slightly. The highlight comment is now on its own branch, and nothing narrates the diff. The types are precise (`"*" | number | undefined`, `Message | undefined`).
+>
+> Minor nits that don't block it:
+> - `!user_id` still relies on truthiness to exclude 0/NaN, carried over from the old code.
+> - `user_is_bot` is computed before the inaccessible-user branch that doesn't use it, as it was before.
+
