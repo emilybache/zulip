@@ -1305,33 +1305,32 @@ export function get_mention_syntax(
     // to the id even when the name isn't ambiguous.
     always_include_id = false,
 ): string {
-    let mention = "";
-    if (silent) {
-        mention += "@_**";
-    } else {
-        mention += "@**";
+    const prefix = silent ? "@_**" : "@**";
+    if (user_id === undefined) {
+        return `${prefix}${get_mention_target_without_user_id(full_name)}**`;
     }
-    const wildcard_match = full_name_matches_wildcard_mention(full_name);
+    if (
+        always_include_id ||
+        is_duplicate_full_name(full_name) ||
+        full_name_matches_wildcard_mention(full_name)
+    ) {
+        return `${prefix}${full_name}|${user_id}**`;
+    }
+    return `${prefix}${full_name}**`;
+}
+
+function get_mention_target_without_user_id(full_name: string): string {
+    if (!full_name_matches_wildcard_mention(full_name)) {
+        blueslip.warn("get_mention_syntax called without user_id.");
+        return full_name;
+    }
     // TODO: Eventually remove "stream" wildcard from typeahead suggestions
     // once the rename of stream to channel has settled for users.
     // Until then, when selected, replace with "channel" wildcard.
-    if (wildcard_match && user_id === undefined && full_name === "stream") {
-        mention += "channel";
-    } else {
-        mention += full_name;
+    if (full_name === "stream") {
+        return "channel";
     }
-
-    if (user_id === undefined && !wildcard_match) {
-        blueslip.warn("get_mention_syntax called without user_id.");
-    }
-    if (
-        (always_include_id || is_duplicate_full_name(full_name) || wildcard_match) &&
-        user_id !== undefined
-    ) {
-        mention += `|${user_id}`;
-    }
-    mention += "**";
-    return mention;
+    return full_name;
 }
 
 export function get_user_mentions_for_display(users: User[], is_silent: boolean): string {

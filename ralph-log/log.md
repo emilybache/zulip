@@ -290,3 +290,33 @@ habit-hooks findings in the changed files (the targeted one in bold):
 > - `.map((link) => current_link_target(link))` could simply be `.map(current_link_target)`.
 > - The sorting comment above the pipeline still talks about "messages" while the variable now holds resolved link targets.
 
+## 009: people: Split get_mention_syntax by whether a user ID is known.
+
+- **When:** 2026-12-13 10:22 · run `2026-12-13_0937`, attempt 015 · session `cb3fa43a-89b7-46c0-9499-6be04614e8cc`
+- **Finding:** `high-complexity` at `web/src/people.ts:1299`: `export function get_mention_syntax(`
+- **Prompt:** [009-people-get_mention_syntax.md](prompts/009-people-get_mention_syntax.md)
+- **Tests re-run by the loop:** `web/tests/people.test.cjs`, `web/tests/compose_validate.test.cjs` (2 node test files passed)
+- **Reviewer:** improvement
+
+habit-hooks findings in the changed files (the targeted one in bold):
+
+| File | Before | After |
+|---|---|---|
+| `web/src/people.ts` | high-complexity (**1299**), oversized-file | oversized-file |
+
+**Agent's explanation:**
+
+> Split get_mention_syntax around whether a user_id is known: the id-less (wildcard) case, with its warning and stream-to-channel replacement, moved to a named helper, and the main function now uses early returns instead of building the string piece by piece.
+
+**Reviewer's explanation:**
+
+> Verdict: improvement. The commit passes all four questions.
+>
+> **Design.** The old function built its string piece by piece and tested `user_id === undefined` in three separate places, mixed in with `wildcard_match`. The new version handles the no-ID case up front by calling a helper with a clear name, `get_mention_target_without_user_id`. After that it has two early returns for the ID case. Each case is now easy to read and to change. The helper does a real job: it issues the warning and maps "stream" to "channel". It isn't an arbitrary `_part2` split. The `||` condition already existed before; it only lost its `&& user_id !== undefined` clause. The only small cost is that the `${prefix}…**` wrapping now appears three times. That is cheap and easy to read.
+>
+> **Behavior.** It is a pure refactoring. `full_name_matches_wildcard_mention` and `is_duplicate_full_name` are both pure lookups with no side effects, so swapping their order and short-circuiting them makes no difference. The `blueslip.warn` call still fires only when there is no user ID and the name isn't a wildcard, and it is still the only side effect. The "stream" check now runs only after a wildcard match, and since "stream" is in the wildcard list, that is equivalent. With an ID, the ID is still appended when `always_include_id` is set, the name is a duplicate, or the name is a wildcard. Without an ID, it is never appended. The existing tests in `web/tests/people.test.cjs` cover all of these branches, including the warn expectation.
+>
+> **Commit discipline.** It is one coherent change touching one file. The message has the right `people:` prefix and a summary ending in a period. It explains the reasoning (a mention without an ID can only be a wildcard), says that behavior is unchanged, and explains why it is safe to drop the wildcard check before replacing "stream".
+>
+> **Style.** Names are clear and greppable. The TODO comment moved along with its code unchanged. Types are explicit. Defining the helper after its use is allowed, because the ESLint config sets `no-use-before-define` with `functions: false`. The warning text still names `get_mention_syntax`, which is right, since that is the public entry point and the existing test expects that text.
+
