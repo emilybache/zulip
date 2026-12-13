@@ -102,3 +102,44 @@ habit-hooks findings in the changed files (the targeted one in bold):
 > - The `None` return loses which check failed, but the old code didn't record that either.
 > - The helper could have been private, but module-level helpers without an underscore are normal in this codebase.
 
+## 004: buddy_data: Express compare_function as a chain of tiebreakers.
+
+- **When:** 2026-12-13 09:55 · run `2026-12-13_0937`, attempt 007 · session `c339b60b-3fbe-4ce0-9f9c-ef4a2f47508f`
+- **Finding:** `high-complexity` at `web/src/buddy_data.ts:111`: `export function compare_function(`
+- **Prompt:** [004-buddy_data-compare_function.md](prompts/004-buddy_data-compare_function.md)
+- **Tests re-run by the loop:** `web/tests/buddy_data.test.cjs`, `web/tests/buddy_list.test.cjs`, `web/tests/presence.test.cjs` (3 node test files passed)
+- **Reviewer:** improvement
+
+habit-hooks findings in the changed files (the targeted one in bold):
+
+| File | Before | After |
+|---|---|---|
+| `web/src/buddy_data.ts` | high-complexity (**111**), oversized-file | oversized-file |
+
+**Agent's explanation:**
+
+> Rewrote buddy_data.compare_function as a ||-chain of named tiebreakers (compare_true_first for participant and would-receive status, presence level, then compare_full_names), replacing four hand-written if-blocks and a duplicated boolean comparison. Behavior is unchanged because each comparison returns 0 on a tie and later keys are still evaluated lazily.
+
+**Reviewer's explanation:**
+
+> **Design:** The new code is clearer. The old function had four hand-written tiebreak blocks. Two of them were the same "true sorts first" comparison written out by hand, with mirrored `-1`/`1` branches. The new code puts that comparison in one well-named helper, `compare_true_first`, and puts the name lookup in `compare_full_names`. The function body now reads as the sort order itself: participants, then users who would receive the message, then presence level, then name. Both helpers have specific, greppable names and are reused or meaningful, so this is not a `_part1`/`_part2` split. The `a || b || c` comparator chain is a standard JavaScript idiom. It isn't used elsewhere in `web/src`, though, which is why the agent added the one-line comment ("Each comparison only breaks ties left by the ones before it."). That comment explains why the chain works rather than what it does, so it fits AGENTS.md. A strict maintainer might call relying on 0 being falsy slightly clever, but the removed duplication more than pays for it.
+>
+> **Behavior:** This is a pure refactoring.
+> - `compare_true_first` returns exactly -1, 0 or 1, matching the old early returns.
+> - `level()` always returns an integer, so `level(a) - level(b) || …` falls through only when the difference is 0, as before. No NaN case exists.
+> - `user_matches_narrow_using_loaded_data` is still called only after the participant check ties, and still for `a` before `b`. Laziness and call order are preserved.
+> - `maybe_get_user_by_id(...)?.full_name ?? ""` matches the old ternary, since `full_name` is always a string.
+> - There are no exceptions or side effects to reorder. The existing `compare_function` tests in `web/tests/buddy_data.test.cjs` cover every tiebreak path.
+>
+> **Commit discipline:** It's one minimal, coherent change to a single function. The message uses the `buddy_data:` prefix and an imperative summary. It explains why (duplicated comparison, sort order hard to read) and argues the behavior is unchanged. The `Co-Authored-By` trailer is present.
+>
+> **Style:** It follows AGENTS.md:
+> - Names are clear and greppable.
+> - The comment sits on its own line and explains why.
+> - The old comment "Sort equivalent direct message names alphabetically" was dropped, but the `compare_full_names` name now carries that meaning.
+> - Types are explicit, and the helpers aren't exported unnecessarily.
+>
+> **Minor nits that don't block:**
+> - `Number(b) - Number(a)` is a little terse.
+> - The `||`-on-numbers idiom is new to this file.
+

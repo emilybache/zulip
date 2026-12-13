@@ -108,6 +108,16 @@ export function rewire_user_matches_narrow_using_loaded_data(
     user_matches_narrow_using_loaded_data = value;
 }
 
+function compare_true_first(a: boolean, b: boolean): number {
+    return Number(b) - Number(a);
+}
+
+function compare_full_names(a: number, b: number): number {
+    const full_name_a = people.maybe_get_user_by_id(a)?.full_name ?? "";
+    const full_name_b = people.maybe_get_user_by_id(b)?.full_name ?? "";
+    return util.strcmp(full_name_a, full_name_b);
+}
+
 export function compare_function(
     a: number,
     b: number,
@@ -115,39 +125,16 @@ export function compare_function(
     pm_ids: Set<number>,
     conversation_participants: Set<number>,
 ): number {
-    const a_is_participant = conversation_participants.has(a);
-    const b_is_participant = conversation_participants.has(b);
-    if (a_is_participant && !b_is_participant) {
-        return -1;
-    }
-    if (!a_is_participant && b_is_participant) {
-        return 1;
-    }
-
-    const a_would_receive_message = user_matches_narrow_using_loaded_data(a, pm_ids, stream_id);
-    const b_would_receive_message = user_matches_narrow_using_loaded_data(b, pm_ids, stream_id);
-    if (a_would_receive_message && !b_would_receive_message) {
-        return -1;
-    }
-    if (!a_would_receive_message && b_would_receive_message) {
-        return 1;
-    }
-
-    const level_a = level(a);
-    const level_b = level(b);
-    const diff = level_a - level_b;
-    if (diff !== 0) {
-        return diff;
-    }
-
-    // Sort equivalent direct message names alphabetically
-    const person_a = people.maybe_get_user_by_id(a);
-    const person_b = people.maybe_get_user_by_id(b);
-
-    const full_name_a = person_a ? person_a.full_name : "";
-    const full_name_b = person_b ? person_b.full_name : "";
-
-    return util.strcmp(full_name_a, full_name_b);
+    // Each comparison only breaks ties left by the ones before it.
+    return (
+        compare_true_first(conversation_participants.has(a), conversation_participants.has(b)) ||
+        compare_true_first(
+            user_matches_narrow_using_loaded_data(a, pm_ids, stream_id),
+            user_matches_narrow_using_loaded_data(b, pm_ids, stream_id),
+        ) ||
+        level(a) - level(b) ||
+        compare_full_names(a, b)
+    );
 }
 
 export function sort_users(user_ids: number[], conversation_participants: Set<number>): number[] {
